@@ -96,6 +96,20 @@ local function Tally(fromTime)
 end
 ns.Tally = Tally
 
+-- This session's disenchants, counted as Tally counts them (ones where nothing was seen left out): for the board's header.
+function ns.SessionCount()
+  local entries = ns.DB().entries
+  local from = SessionStart()
+  local first = #entries + 1
+  while first > 1 and (entries[first - 1].t or 0) >= from - 3600 do first = first - 1 end
+  local n = 0
+  for i = first, #entries do
+    local e = entries[i]
+    if (e.t or 0) >= from and next(ns.Got(e)) ~= nil then n = n + 1 end
+  end
+  return n
+end
+
 local function PerHour(t, amount)
   if t.secs < 120 then return nil end                -- too little time to say
   return amount * 3600 / t.secs

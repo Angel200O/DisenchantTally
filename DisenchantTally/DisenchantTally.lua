@@ -507,7 +507,7 @@ end
 
 -- Leftover prices. Prices kept for items you no longer have sat in front of the right ones for up to
 -- PAID_DAYS. At the mailbox every copy you own can be seen:
--- bags, bank and the mail not yet taken. So Mail.lua calls this once the inbox is fully shown and has settled,
+-- bags, bank, what you wear and the mail not yet taken. So Mail.lua calls this once the inbox is fully shown and has settled,
 -- with what the inbox holds by name ({ [name] = { n = count, id = itemID } }). For each item with kept prices,
 -- the newest as many as you hold stay (new prices are added at the end, and ones found in the mail move there),
 -- the older ones go. Prices kept in the last PAID_KEEP_SECS always stay: their mail may not have shown up yet.
@@ -525,6 +525,15 @@ local function DropOldPaid(inbox)
         bags[name] = (bags[name] or 0) + 1
         ids[name] = ids[name] or ItemIDFromLink(l)
       end
+    end
+  end
+  local worn = {}                                     -- counted slot by slot: up to 1.1.1 these prices went too
+  for slot = 1, 19 do
+    local l = GetInventoryItemLink("player", slot)
+    local name = LinkName(l)
+    if name then
+      worn[name] = (worn[name] or 0) + 1
+      ids[name] = ids[name] or ItemIDFromLink(l)
     end
   end
   for name, m in pairs(inbox) do if m.id then ids[name] = ids[name] or m.id end end
@@ -546,7 +555,7 @@ local function DropOldPaid(inbox)
       local okA, all = pcall(C_Item.GetItemCount, id, true)
       local okB, inBags = pcall(C_Item.GetItemCount, id)
       if okA and okB and type(all) == "number" and type(inBags) == "number" then
-        local held = (bags[name] or 0) + math.max(0, all - inBags) + (inbox[name] and inbox[name].n or 0)
+        local held = (bags[name] or 0) + (worn[name] or 0) + math.max(0, all - inBags) + (inbox[name] and inbox[name].n or 0)
         local old = #list - held                        -- the first `old` prices are older than every copy held
         if old > 0 then
           local kept = {}
@@ -1443,7 +1452,8 @@ local function StatusLines()
   local lines = {}
   local since = SecondsSinceSalvager()
   local _, src = UnitPrice(11137)
-  lines[#lines + 1] = string.format("%d disenchants logged (%d this session). Prices from: %s.", #db.entries, session.n,
+  local thisSession = ns.SessionCount and ns.SessionCount() or session.n   -- the bar's own count: it lasts over a /reload
+  lines[#lines + 1] = string.format("%d disenchants logged (%d this session). Prices from: %s.", #db.entries, thisSession,
     src or "none found (install Auctionator or TSM)")
   local clock = SalvagerClock()                       -- the Salvager clock, kept current while the board is open
   if db.manualSalvager then

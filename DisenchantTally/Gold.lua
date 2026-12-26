@@ -19,8 +19,9 @@ local _, ns = ...
 local say, Money, Usable = ns.say, ns.Money, ns.Usable
 
 -- Records kept in DisenchantTallyDB.gold at most; past it, the oldest 200 go at once. 3,000 up to 1.0.3, which at some 480
--- a day was 6 days. 50,000 is about 3 and a half months; full, some 7 MB of saved data and half a second more at login.
-local KEEP = 50000
+-- a day was 6 days, then 50,000. 10,000 since 1.1.2 (about 3 weeks): with 50,000 here and in the mailbox record the saved
+-- file could grow past what the game can load in one go. The disenchant log itself is never cut.
+local KEEP = 10000
 local TRIM_TO = KEEP - 200
 local CHAT_MIN = 10000            -- an unknown change of 1g or more gets a chat line
 local DAY = 86400
@@ -45,6 +46,7 @@ local ACTIONS = {
   quest    = { "quest", 1, 3 },
   loot     = { "loot", 1, 3 },
   trade    = { "trade", 0, 3 },   -- the trade window just shut: its gold can land a moment later
+  mail     = { "mail money", 0, 3, nil, "postage or money sent" },   -- the mailbox just shut: the same (1.1.2)
 }
 -- A window open: what a change means there, gold going / gold coming. In this order when several are open.
 local PLACES = {
@@ -67,6 +69,11 @@ local OPEN_EVENTS = {
   GUILDBANKFRAME_OPENED = { "gbank", true }, GUILDBANKFRAME_CLOSED = { "gbank", false },
   LOOT_OPENED = { "loot", true }, LOOT_CLOSED = { "loot", false },
 }
+
+-- Forever never sent MAIL_CLOSED in recorded sessions, so the mailbox counted as open until the next loading screen and
+-- loot was called "mail money". The game's own mail window closes on this event (1.1.2).
+local HIDE_EVENT = "PLAYER_INTERACTION_MANAGER_FRAME_HIDE"
+local MAILBOX = Enum.PlayerInteractionType and Enum.PlayerInteractionType.MailInfo or 17
 
 local open = {}       -- [place] = true while its window is open
 local marks = {}      -- actions waiting for their gold: { kind, at, amount }
@@ -158,8 +165,8 @@ local function Why(d)
     local m = marks[i]
     local a = ACTIONS[m.kind]
     if not m.amount and (a[2] == sign or (a[2] == 0 and not next(open))) and not (a[4] and not open[a[4]] and OtherWindow(a[4])) then
-      table.remove(marks, i)
-      return a[1]
+      if m.kind ~= "mail" then table.remove(marks, i) end        -- (several mails' gold can still be on its way)
+      return sign < 0 and a[5] or a[1]
     end
   end
   for _, p in ipairs(PLACES) do
@@ -269,8 +276,13 @@ for e in pairs(OPEN_EVENTS) do pcall(frame.RegisterEvent, frame, e) end
 for _, e in ipairs({ "PLAYER_MONEY", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "QUEST_TURNED_IN" }) do
   pcall(frame.RegisterEvent, frame, e)
 end
+pcall(frame.RegisterEvent, frame, HIDE_EVENT)
 frame:SetScript("OnEvent", ns.Safe(function(_, event, ...)
   if not ns.DB() then return end
+  if event == HIDE_EVENT then
+    if (...) ~= MAILBOX then return end
+    event = "MAIL_CLOSED"
+  end
   if event == "PLAYER_MONEY" then
     OnMoney()
   elseif OPEN_EVENTS[event] then
@@ -278,6 +290,7 @@ frame:SetScript("OnEvent", ns.Safe(function(_, event, ...)
     local was = open[o[1]]
     open[o[1]] = o[2] or nil
     if event == "LOOT_CLOSED" then Mark("loot")               -- looted money can land just after the window shuts
+    elseif event == "MAIL_CLOSED" then if was then Mark("mail") end
     elseif event == "TRADE_SHOW" then tradeMoved = nil
     elseif event == "TRADE_CLOSED" and was and not tradeMoved then Mark("trade") end -- a trade's too, if not seen yet
   elseif event == "QUEST_TURNED_IN" then

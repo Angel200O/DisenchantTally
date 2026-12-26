@@ -1,4 +1,4 @@
-Disenchant Tally 1.1.1, for WoW Forever (1.60.1)
+Disenchant Tally 1.1.2, for WoW Forever (1.60.1)
 by Tolskall
 
 Logs every disenchant (the item, what came out, whether an Arcane Salvager was down), shows what gear is worth to
@@ -62,15 +62,18 @@ THE BUY PANEL
   If another addon, or you in the auction house window, searches at the same moment, the panel lets that search finish
   first and asks again when an answer may not be its own: some seconds longer, up to about a minute if the other one
   never stops. A row then says "no answer": search again once it's done.
+  Buying in the auction house's own window during a search: the search waits while that window asks "Buyout auction for".
+  Its Accept button can be grey for a moment while the item is loaded again. If the auction is gone, or no answer comes
+  within about 10 seconds, the question closes and a chat line says so.
   The search goes on while your mouse is on the auction list; click the list to use it during a search.
 
 RECORDS
   Statistics: this session, today, all time and by level, with what you paid and the profit.
   Mailbox record (/dtally mail): auction purchases and sales, read from the receipts when you take the mail;
-  the last 50,000.
+  the last 10,000 (50,000 up to 1.1.1; older ones are dropped).
   What you sell a day: from your sold mails over 7 days, how many disenchants' worth you sell. A material carrying a
   fifth or more of a disenchant's value counts; the slowest seller sets the pace.
-  Gold record: every gold change with its reason, the last 50,000. The gold line on the board's Main tab shows your gold
+  Gold record: every gold change with its reason, the last 10,000 (50,000 up to 1.1.1). The gold line on the board's Main tab shows your gold
   and the last 24 hours; click it for where it came from and where it went (/dtally gold puts it in chat).
 
 YOUR DATA

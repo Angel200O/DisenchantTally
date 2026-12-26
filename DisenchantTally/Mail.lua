@@ -22,8 +22,8 @@ local _, ns = ...
 local say, Usable = ns.say, ns.Usable
 
 -- Records kept in DisenchantTallyDB.mail, oldest dropped first. 3,000 up to 1.0.3, which at some 190 a day was 16 days.
--- 50,000 is about 8 months; full, that is some 6 MB of saved data and half a second more at login.
-local KEEP = 50000
+-- 10,000 since 1.1.2, about 7 weeks (50,000 before): see KEEP in Gold.lua.
+local KEEP = 10000
 local TAKE_SECS = 30       -- a take waits this long for its item or its gold
 local MAX_ATTACH = 16      -- attachments a mail can hold (ATTACHMENTS_MAX_RECEIVE)
 
@@ -78,7 +78,11 @@ local function Keep(m)
   local zone = GetRealZoneText and GetRealZoneText()
   list[#list + 1] = { t = time(), k = m.kind, id = m.id, n = m.n, q = m.q, p = m.p, cut = m.cut, dep = m.dep,
                       net = m.money, z = Str(zone) }
-  while #list > KEEP do table.remove(list, 1) end
+  if #list > KEEP then                            -- in one go: a longer record from before 1.1.2 can have thousands to drop
+    local cut = #list - KEEP
+    for i = 1, KEEP do list[i] = list[i + cut] end
+    for i = #list, KEEP + 1, -1 do list[i] = nil end
+  end
   if m.kind == "b" then
     if m.q == 1 and m.n and ns.NoteMailPaid then ns.NoteMailPaid(m.n, m.p) end
     if visit then visit.b, visit.bs = visit.b + 1, visit.bs + m.p end
@@ -139,7 +143,8 @@ local function CheckBags()
   end
 end
 
--- Gold came: the sale whose gold it is counts (several at once if the rise is all of theirs together).
+-- Gold came: the sale whose gold it is counts, or the sales taken one after the other whose gold is exactly the rise
+-- together (the oldest first). Up to 1.1.1 only one sale or all of them were tried: of three, two at once were lost.
 local function MoneyArrived()
   local now = GetMoney()
   local rise = lastMoney and now - lastMoney or 0
@@ -148,11 +153,19 @@ local function MoneyArrived()
   for i, m in ipairs(takes) do
     if m.kind == "s" and m.money == rise then table.remove(takes, i) Keep(m) return end
   end
-  local sum = 0
-  for _, m in ipairs(takes) do if m.kind == "s" then sum = sum + m.money end end
-  if sum == rise then
-    for i = #takes, 1, -1 do
-      if takes[i].kind == "s" then Keep(table.remove(takes, i)) end
+  for from = 1, #takes do
+    local sum, to = 0, nil
+    for i = from, #takes do
+      if takes[i].kind == "s" then sum = sum + takes[i].money end
+      if sum >= rise then to = i break end
+    end
+    if to and sum == rise then
+      local paid = {}
+      for i = to, from, -1 do
+        if takes[i].kind == "s" then table.insert(paid, 1, table.remove(takes, i)) end
+      end
+      for _, m in ipairs(paid) do Keep(m) end
+      return
     end
   end
 end

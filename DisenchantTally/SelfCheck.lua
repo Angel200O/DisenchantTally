@@ -12,6 +12,7 @@ local CHECK_DELAY = 8     -- seconds after login, so Auctionator and TSM have th
 
 -- What each version added, newest first. Only versions you can notice in game are listed.
 local NOTES = {
+  { "1.1.2", "Buying in the auction house's own window while the panel searches no longer leaves its arrows turning for good: the search waits while that window asks, Accept is grey for a moment if the item has to be loaded again, and a question that gets no answer closes by itself within about 10 seconds. A page of \"any green\" that gets lost is asked for once more. Loot after the mailbox is no longer called mail money, several sales taken at once are all written down, prices of gear you are wearing are kept, and \"this session\" on the board stays right after a /reload. The gold record and the mailbox record now keep their last 10,000 entries each instead of 50,000, so the saved file can't grow too big to load: anything older is dropped. Your disenchant log is never cut." },
   { "1.1.1", "The board (the window with all the buttons) now always shows whole, on top of the statistics window. Before, the two showed through each other when they overlapped. The arrow that opens the statistics under the disenchant bar is at the bar's top left now, and a bit bigger. New button \"No search\" beside the levels on the buy panel: the panel stays open and searches nothing until you click a level, and the auction house opens on the button you left it on." },
   { "1.1.0", "The first version for everyone. The buy panel buys one item at a time: when the search is done, the button names the cheapest listing under its limit, and it waits for the answer to each purchase before the next one." },
   { "1.0.6", "The buy panel shows what the materials are worth: under the buy button stands each dust, essence and shard the chosen level's items can disenchant into, with its price now. When the limits count one lower (its average of the last three days), that price is behind it in grey. A material without a price says \"no price yet\". It changes with the level you click." },
@@ -27,7 +28,7 @@ local FUNCTIONS = {
   "C_AddOns.GetAddOnMetadata", "C_AuctionHouse.GetBrowseResults", "C_AuctionHouse.GetItemSearchResultInfo",
   "C_AuctionHouse.GetNumItemSearchResults", "C_AuctionHouse.PlaceBid", "C_AuctionHouse.SendBrowseQuery",
   "C_AuctionHouse.SendSearchQuery", "C_AuctionHouse.IsThrottledMessageSystemReady",
-  "C_AuctionHouse.RequestMoreBrowseResults", "C_AuctionHouse.HasFullBrowseResults",
+  "C_AuctionHouse.RequestMoreBrowseResults", "C_AuctionHouse.HasFullBrowseResults", "C_AuctionHouse.HasFullItemSearchResults",
   "C_Container.GetContainerItemInfo", "C_Container.GetContainerItemLink", "C_Container.GetContainerNumSlots",
   "C_Item.GetItemCooldown", "C_Item.GetItemCount", "C_Item.GetItemIconByID", "C_Item.GetItemInfo",
   "C_Item.GetItemInfoInstant", "C_Item.GetItemNameByID", "C_Item.GetItemQualityColor",
@@ -56,6 +57,7 @@ local EVENTS = {
   "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED",
   "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
   "TRADE_SHOW", "TRADE_CLOSED", "GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED", "LOOT_CLOSED", "QUEST_TURNED_IN",
+  "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
 }
 local TEMPLATES = { "BackdropTemplate", "GameTooltipTemplate", "InputBoxTemplate",
   "SecureActionButtonTemplate", "UICheckButtonTemplate", "UIPanelButtonTemplate", "UIPanelCloseButton",

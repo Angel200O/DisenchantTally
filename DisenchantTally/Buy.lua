@@ -506,6 +506,7 @@ function other.Browsing() return current and (current.kind == "browse" or curren
 function other.Sent()                             -- hooked to the game's searches: the panel's own come by here too, and
   if not other.at or GetTime() - other.at >= other.WAIT then other.open = 0 end  -- SendOurs puts it all back
   other.at, other.open = GetTime(), other.open + 1
+  wipe(other.ask.held)                            -- a list search: the game lets go of the auctions it held
   local job = other.Browsing()
   if job then job.mixed, job.theirs = true, true end
 end
@@ -644,6 +645,19 @@ ArmTimeout = function(job)
       found[job.id] = f
       f.failed = true
     elseif job.kind == "wide" then
+      if job.scan ~= scan then Done(job) return end   -- "Look again" since: the new search reads them all
+      if not job.again then                       -- a page that got lost (the first one too) is asked for once more
+        job.again = true
+        Count("pageRetries")
+        if job.started then
+          job.pages, job.hold = job.pages - 1, true
+        else
+          current = nil
+          table.insert(jobs, 1, job)
+        end
+        other.Retry()
+        return
+      end
       job.partial = true
       FinishWide(job)
       return
@@ -657,6 +671,130 @@ function other.Retry()                            -- the search tries again shor
   if retryPending then return end
   retryPending = true
   C_Timer.After(0.2, ns.Safe(function() retryPending = nil; Pump() end))
+end
+-- The auction house window's own purchase question ("Buyout auction for ...?"). After Accept it waits for the answer without
+-- a time limit, and the game gives none for an auction it no longer holds: it lets go of an item's auctions when a list
+-- search goes out (the panel's or anyone's), so buying in that window during a search could leave its arrows turning for
+-- good. So while it asks, the panel sends nothing of its own; an item the game let go of is loaded again before Accept can be
+-- pressed; and a question that never gets its answer is closed.
+other.ask = {
+  NAMES = { "BUYOUT_AUCTION", "BID_AUCTION" },    -- the game's names for the two questions
+  TICK = 0.2,          -- looked at this often while one is open
+  RELOAD = 2.5,        -- an item asked for again gets this long to come,
+  TRIES = 2,           -- and is asked for at most this often in a row
+  ANSWER = 9,          -- after Accept: closed this long without an answer (answers came within 2.1 s of the click)
+  held = {},           -- [item key as text] = true: items whose auctions the game holds
+  mine = {},           -- [auctionID] = true: bought this visit
+  q = nil,             -- the question open now: { which, data, id, key, accepted, tries, sentAt }
+}
+do
+  local ask = other.ask
+  -- The question on the screen, if there is one, and which.
+  function ask.Dialog()
+    if not StaticPopup_FindVisible then return nil end
+    for _, which in ipairs(ask.NAMES) do
+      local ok, d = pcall(StaticPopup_FindVisible, which)
+      if ok and d then return d, which end
+    end
+  end
+  function ask.Reset() wipe(ask.held); wipe(ask.mine); ask.q = nil end
+  function ask.Close(q, text)
+    pcall(StaticPopup_Hide, q.which)
+    note = text
+    say(text)
+    ask.Over()
+  end
+  function ask.Over()                             -- answered, cancelled or closed: the search goes on
+    ask.q = nil
+    other.Retry()
+    if Update then Update() end
+  end
+  local function Name(q)
+    local n = q.key and C_Item.GetItemNameByID and C_Item.GetItemNameByID(q.key.itemID)
+    return ns.Usable(n) and type(n) == "string" and n or "that auction"
+  end
+  -- The whole list of the item is there, and this auction isn't in it.
+  local function Gone(q)
+    if not (C_AuctionHouse.HasFullItemSearchResults and C_AuctionHouse.HasFullItemSearchResults(q.key)) then return false end
+    for i = 1, C_AuctionHouse.GetNumItemSearchResults(q.key) or 0 do
+      local r = C_AuctionHouse.GetItemSearchResultInfo(q.key, i)
+      if not r or r.auctionID == q.id then return false end
+    end
+    return true
+  end
+  local function Load(q, d)
+    d:GetButton1():Disable()                      -- a purchase sent now would get no answer
+    q.off = true
+    if q.sentAt and GetTime() - q.sentAt < ask.RELOAD then return end
+    if (q.tries or 0) >= ask.TRIES then
+      ask.Close(q, "The auction house doesn't show " .. Name(q) .. " any more, so its question was closed.")
+      return
+    end
+    -- not under the mouse (see MouseOnAHList); on its way to Accept it leaves the list. Nor while the panel's own purchase
+    -- is on its way: a search then can make the server fail it.
+    if #flight > 0 or not Ready() or (MouseOnAHList() and not d:IsMouseOver()) then return end
+    q.sentAt, q.tries = GetTime(), (q.tries or 0) + 1
+    Count("askLoads")
+    C_AuctionHouse.SendSearchQuery(q.key, ITEM_SORTS, true)
+  end
+  function ask.Look()
+    local q = ask.q
+    if not q then return end
+    local d, which = ask.Dialog()
+    if not ahOpen or not d or which ~= q.which or d.data ~= q.data then ask.Over() return end
+    if q.accepted then
+      if GetTime() - q.accepted >= ask.ANSWER then
+        Count("askClosed")
+        ask.Close(q, "The auction house gave no answer for " .. Name(q) .. ", so its question was closed. Check your gold before you buy it again.")
+      end
+    elseif ask.mine[q.id] then
+      ask.Close(q, "You just bought that " .. (q.key and Name(q) or "auction") .. ", so its question was closed.")
+    elseif q.key then
+      if not ask.held[KeyId(q.key)] or (C_AuctionHouse.GetNumItemSearchResults(q.key) or 0) == 0 then Load(q, d) return end
+      q.tries, q.sentAt = nil, nil
+      if q.fresh then
+        q.fresh = nil
+        if Gone(q) then
+          ask.Close(q, Name(q) .. " is no longer there at that price, so its question was closed.")
+          return
+        end
+      end
+      if q.off then q.off = nil; d:GetButton1():Enable() end
+    end
+  end
+  local function Tick(q)
+    if ask.q ~= q then return end
+    ask.Look()
+    if ask.q == q then C_Timer.After(ask.TICK, ns.Safe(function() Tick(q) end, "buy question")) end
+  end
+  function ask.Opened(name)
+    if not ahOpen or (name ~= ask.NAMES[1] and name ~= ask.NAMES[2]) then return end
+    local d, which = ask.Dialog()
+    local data = d and d.data
+    if type(data) ~= "table" or not ns.Usable(data.auctionID) or type(data.auctionID) ~= "number" then return end
+    local ah = _G["AuctionHouseFrame"]
+    local page = ah and ah.ItemBuyFrame
+    local key = page and page.IsShown and page:IsShown() and page.itemKey or nil    -- asked from an item's page: that item
+    if not (ns.Usable(key) and type(key) == "table" and key.itemID) then key = nil end
+    local q = { which = which, data = data, id = data.auctionID, key = key, fresh = true }
+    ask.q = q
+    Tick(q)
+    if Update then Update() end
+  end
+  function ask.Placed(auctionID)                  -- a purchase went out: Accept, unless it was the panel's own button
+    local q = ask.q
+    if q and not queue.calling and ns.Usable(auctionID) and auctionID == q.id then q.accepted = q.accepted or GetTime() end
+  end
+  function ask.Results(key)                       -- an item's auctions came, or (an empty answer) the game let go of them
+    local id, has = KeyId(key), (C_AuctionHouse.GetNumItemSearchResults(key) or 0) > 0
+    ask.held[id] = has or nil
+    local q = ask.q
+    if has and q and q.key and KeyId(q.key) == id then q.fresh = true; ask.Look() end
+  end
+  if hooksecurefunc and StaticPopup_Show then hooksecurefunc("StaticPopup_Show", ns.Safe(ask.Opened, "buy question")) end
+  if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.PlaceBid then
+    hooksecurefunc(C_AuctionHouse, "PlaceBid", ns.Safe(ask.Placed, "buy question"))
+  end
 end
 -- A purchase the search came right behind is only half answered: its gold went but the answer is still to come, or the answer
 -- came just now and the last browse results come once more behind it (they would pass for the next search's).
@@ -673,7 +811,7 @@ function other.Resume(job)
   if Stale(job) then Done(job) return end
   if job.settling then return end                 -- its own timer asks it again
   if job.mixed then other.Settle(job) return end
-  if other.Landing() or not Ready() then other.Retry() return end
+  if other.Landing() or not Ready() or other.ask.Dialog() then other.Retry() return end
   job.hold = nil
   MoreOrFinishWide(job)
 end
@@ -699,7 +837,7 @@ Pump = function()
   end
   if sweeping and other.aside ~= scan then other.Cover() end
   local onList = MouseOnAHList()
-  if onList or not Ready() or other.Landing() or other.First(job) then  -- (or when the server says it's ready)
+  if onList or not Ready() or other.Landing() or other.ask.Dialog() or other.First(job) then  -- (or when the server says it's ready)
     if onList and not retryPending then Count("mouseWaits") end
     other.Retry()
     return
@@ -777,7 +915,7 @@ local function OnBrowseResults()
     if job.mixed then other.Settle(job) return end
     if job.settling or other.Odd(job, results) then return end
     if job.started and (#results == 0 or other.echo == GetTime()) then return end  -- a purchase's repeat: the next page is still to come
-    job.started = true
+    job.started, job.again = true, nil            -- each page that comes gives the next one its own second try
     TakeWide(job, results)
     MoreOrFinishWide(job)
     return
@@ -857,7 +995,7 @@ end
 MoreOrFinishWide = function(job)
   local api = C_AuctionHouse
   if job.pages < WIDE_PAGES and api.HasFullBrowseResults and api.RequestMoreBrowseResults and not api.HasFullBrowseResults() then
-    if #flight > 0 or other.Landing() then        -- the purchase first: this message would throw it out
+    if #flight > 0 or other.Landing() or other.ask.Dialog() then      -- the purchase first: this message would throw it out
       job.hold, job.tok = true, job.tok + 1       -- (its time limit is off)
       other.Retry()
       return
@@ -962,6 +1100,7 @@ local function TakeOurs(job)
 end
 
 local function OnItemResults(key)
+  other.ask.Results(key)
   local job = current
   local ours = job and job.kind == "item" and SameKey(job.key, key)
   if key then SetFresh(key) end
@@ -1262,6 +1401,7 @@ local function BoughtInWindow(l)
 end
 
 local function OnPurchased(auctionID)
+  if auctionID then other.ask.mine[auctionID] = true end
   local b = auctionID and recent[auctionID]
   if b and b.done then                            -- already written down (from its gold): that was right
     for i = #guessed, 1, -1 do if guessed[i].b == b then table.remove(guessed, i) end end
@@ -1778,7 +1918,9 @@ UpdateButton = function()
   end
   if not wait then waitFrom = nil end
   local top
-  if sweeping then
+  if sweeping and other.ask.q then
+    top = "The search waits for your answer in the auction house window. "
+  elseif sweeping then
     top = #listings > 0 and string.format("Searching your list: %d under the limits so far. ", #listings)
       or "Searching your list, then the cheapest is offered. "
   else
@@ -2195,6 +2337,7 @@ ev:SetScript("OnEvent", ns.Safe(function(_, event, a1, a2, a3)
     queue.Reset()
     fresh, lastMoney = nil, GetMoney()
     wipe(skipped)
+    other.ask.Reset()
     LoadNames()
     if S().auto then
       ShowPanel(true)
@@ -2209,6 +2352,7 @@ ev:SetScript("OnEvent", ns.Safe(function(_, event, a1, a2, a3)
     wipe(jobs); wipe(listings); wipe(unanswered)
     current, scanTotal, fresh, sweeping, shown, pick, lastMoney, held = nil, 0, nil, nil, nil, nil, nil, nil
     other.at, other.twiceAt = nil, nil
+    other.ask.Reset()
     waitShow = nil
     other.Cover()                                 -- off: nothing is searched any more
     queue.Report()
@@ -2224,7 +2368,11 @@ ev:SetScript("OnEvent", ns.Safe(function(_, event, a1, a2, a3)
     wipe(lately)
     if panel then panel:Hide() end
   elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
-    if event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" and other.echo ~= GetTime() then other.Answered() end
+    if event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" and other.echo ~= GetTime() then
+      other.Answered()
+      -- a list search that had to wait its turn went out after it was asked for (a purchase's repeat isn't a search)
+      if not (other.echo and GetTime() - other.echo < 0.5) then wipe(other.ask.held) end
+    end
     local ours = current and (current.kind == "browse" or current.kind == "wide")
     if not ours then OnOtherResults() return end
     fresh = nil
@@ -2234,6 +2382,7 @@ ev:SetScript("OnEvent", ns.Safe(function(_, event, a1, a2, a3)
       if Stale(current) then Done(current) return end
       if current.mixed then other.Settle(current) return end
       if current.settling or not current.started then return end      -- more of someone else's results: the panel's own first page is still to come
+      current.again = nil
       TakeWide(current, ns.Usable(a1) and type(a1) == "table" and a1 or nil)
       MoreOrFinishWide(current)
     end

@@ -12,6 +12,7 @@ local CHECK_DELAY = 8     -- seconds after login, so Auctionator and TSM have th
 
 -- What each version added, newest first. Only versions you can notice in game are listed.
 local NOTES = {
+  { "1.1.3", "The buy panel looks up the reagents' prices at the auction house itself, at the start of each search; Auctionator's or TSM's price is used when that fails. Click a reagent under the buy button to open it in the auction house, ready to buy. The buy button comes back sooner after a purchase, and a click the game ignores is noticed at once instead of after 5 seconds. New on the Settings tab, off at the start: \"Pause search while I shop\" stops the search when you search or open something yourself, and one click carries on. The disenchant bar's statistics arrow sits in its corner, the brown strip is gone (drag the bar by its left side), and the hover labels are short." },
   { "1.1.2", "Buying in the auction house's own window while the panel searches no longer leaves its arrows turning for good: the search waits while that window asks, Accept is grey for a moment if the item has to be loaded again, and a question that gets no answer closes by itself within about 10 seconds. A page of \"any green\" that gets lost is asked for once more. Loot after the mailbox is no longer called mail money, several sales taken at once are all written down, prices of gear you are wearing are kept, and \"this session\" on the board stays right after a /reload. The gold record and the mailbox record now keep their last 10,000 entries each instead of 50,000, so the saved file can't grow too big to load: anything older is dropped. Your disenchant log is never cut." },
   { "1.1.1", "The board (the window with all the buttons) now always shows whole, on top of the statistics window. Before, the two showed through each other when they overlapped. The arrow that opens the statistics under the disenchant bar is at the bar's top left now, and a bit bigger. New button \"No search\" beside the levels on the buy panel: the panel stays open and searches nothing until you click a level, and the auction house opens on the button you left it on." },
   { "1.1.0", "The first version for everyone. The buy panel buys one item at a time: when the search is done, the button names the cheapest listing under its limit, and it waits for the answer to each purchase before the next one." },
@@ -28,6 +29,8 @@ local FUNCTIONS = {
   "C_AddOns.GetAddOnMetadata", "C_AuctionHouse.GetBrowseResults", "C_AuctionHouse.GetItemSearchResultInfo",
   "C_AuctionHouse.GetNumItemSearchResults", "C_AuctionHouse.PlaceBid", "C_AuctionHouse.SendBrowseQuery",
   "C_AuctionHouse.SendSearchQuery", "C_AuctionHouse.IsThrottledMessageSystemReady",
+  "C_AuctionHouse.GetNumCommoditySearchResults", "C_AuctionHouse.GetCommoditySearchResultInfo",
+  "C_AuctionHouse.MakeItemKey", "C_AuctionHouse.GetItemKeyInfo",
   "C_AuctionHouse.RequestMoreBrowseResults", "C_AuctionHouse.HasFullBrowseResults", "C_AuctionHouse.HasFullItemSearchResults",
   "C_Container.GetContainerItemInfo", "C_Container.GetContainerItemLink", "C_Container.GetContainerNumSlots",
   "C_Item.GetItemCooldown", "C_Item.GetItemCount", "C_Item.GetItemIconByID", "C_Item.GetItemInfo",
@@ -49,6 +52,7 @@ local EVENTS = {
   "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED",
   "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED", "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT",
   "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "CHAT_MSG_LOOT", "GET_ITEM_INFO_RECEIVED",
+  "GLOBAL_MOUSE_DOWN", "GLOBAL_MOUSE_UP",
   "ITEM_LOCKED", "ITEM_SEARCH_RESULTS_UPDATED", "LOOT_OPENED", "LOOT_READY", "MAIL_CLOSED", "MAIL_FAILED", "MAIL_SHOW",
   "MAIL_SUCCESS", "MAIL_INBOX_UPDATE",
   "MODIFIER_STATE_CHANGED",
@@ -139,6 +143,7 @@ local function Run()
   local priced, src = 0, nil
   for _, id in ipairs(PRICED) do
     local p, s = ns.UnitPrice(id)
+    s = select(2, ns.AddonPrice(id)) or s
     if p then priced, src = priced + 1, src or s end
   end
   rec.prices = string.format("%d of %d from %s", priced, #PRICED, src or "nowhere")

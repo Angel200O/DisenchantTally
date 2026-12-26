@@ -367,7 +367,7 @@ local function CreateBar()
   local pos = S().pos
   if pos then bar:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else bar:SetPoint("CENTER", UIParent, "CENTER", 0, -180) end
 
-  -- The secure button covers the icon and text; the bar's edges and title strip stay draggable. It starts right of
+  -- The secure button covers the icon and text; the bar's edges and the strip left of it stay draggable. It starts right of
   -- the statistics arrow, so a click on the arrow can never disenchant.
   nextBtn = CreateFrame("Button", "DisenchantTallyNext", bar, "SecureActionButtonTemplate")
   nextBtn:SetPoint("TOPLEFT", 30, -6)
@@ -375,11 +375,6 @@ local function CreateBar()
   nextBtn:RegisterForClicks("AnyUp", "AnyDown")
   nextBtn:SetAttribute("useOnKeyDown", false) -- act once, on release, for mouse and key binding alike
   nextBtn:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-
-  local grip = bar:CreateTexture(nil, "ARTWORK")             -- drag here to move the bar
-  grip:SetSize(8, 30)
-  grip:SetPoint("BOTTOMLEFT", 6, 6)                         -- under the arrow
-  grip:SetColorTexture(0.75, 0.6, 0.3, 0.45)
 
   bar.icon = nextBtn:CreateTexture(nil, "ARTWORK")
   bar.icon:SetSize(36, 36)
@@ -481,26 +476,28 @@ local function CreateBar()
   stats:SetScript("OnLeave", function() GameTooltip:Hide() end)
   if ns.BoardGear then ns.BoardGear(bar, "TOPRIGHT", -25, -4) end   -- the button board
   -- The arrow: this session's statistics under the bar, live while you disenchant. It stays as you left it.
-  -- In the bar's top-left corner, clear of the secure button (which starts at x = 30).
+  -- In the very corner, on the bar's border, clear of the secure button (which starts at x = 30).
   local arrow = CreateFrame("Button", nil, bar)
   arrow:SetSize(24, 24)
-  arrow:SetPoint("TOPLEFT", 4, -4)
+  arrow:SetPoint("TOPLEFT", 0, 0)
   local function Point()
     local way = S().stats and "Up" or "Down"
     arrow:SetNormalTexture("Interface\\Buttons\\UI-ScrollBar-Scroll" .. way .. "Button-Up")
     arrow:SetPushedTexture("Interface\\Buttons\\UI-ScrollBar-Scroll" .. way .. "Button-Down")
   end
   arrow:SetHighlightTexture("Interface\\Buttons\\UI-ScrollBar-ScrollDownButton-Highlight", "ADD")
-  arrow:SetScript("OnClick", ns.Safe(function()
+  local function Label(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText(S().stats and "Close below bar" or "Session statistics")
+    GameTooltip:Show()
+  end
+  arrow:SetScript("OnClick", ns.Safe(function(self)
     S().stats = not S().stats or nil
     Point()
     ns.ShowBarStats(bar, S().stats == true)
+    if GameTooltip:IsOwned(self) then Label(self) end        -- the mouse is still on it: what the next click does
   end, "bar stats"))
-  arrow:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText(S().stats and "Close the statistics" or "This session's statistics, under the bar")
-    GameTooltip:Show()
-  end)
+  arrow:SetScript("OnEnter", Label)
   arrow:SetScript("OnLeave", function() GameTooltip:Hide() end)
   bar.arrow = arrow
   Point()

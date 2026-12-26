@@ -218,7 +218,7 @@ function Page:Gold()
   self.y = self.y - 34
   if not GOLD_BREAKDOWN then return end
   g:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-  Tip(g, "Click for where it came from and where it went")
+  Tip(g, "Gold in and out")
   g:SetScript("OnClick", ns.Safe(function()
     if not g.more then
       local m = CreateFrame("Frame", nil, board, "BackdropTemplate")
@@ -347,6 +347,9 @@ local function SettingsPage(p)
   p:Section("Minimap")
   p:Check("Minimap icon", "Left-click: bar. Right-click: statistics. Middle- or Ctrl-click: this board.",
     function() return not (DB().minimap and DB().minimap.hide) end, "minimap")
+  p:Section("Auction house")
+  p:Check("Pause search while I shop", "The buy panel's search stops when you search or open something in the auction house yourself. One click on its big button carries on.",
+    function() return ns.BuySettings().pauseShop end, "buy pause")
   p:Finish()
 end
 

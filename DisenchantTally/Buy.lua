@@ -4,6 +4,9 @@
 -- your price limit, and one button buys them, cheapest first. One click, one purchase: the game requires
 -- a click for every buyout, so nothing is ever bought on its own.
 --
+-- The search starts with the level's reagents (1.1.3): their cheapest price now is what the limits count on. One that gets no
+-- answer has Auctionator's price, then TSM's. A click on one under the button opens it in the auction house's window.
+--
 -- Limits: 90% of what the item disenchants for (with the Salvager), with every material counted at the
 -- lower of its price now and its average over the last three days, so one day's spike in Lesser Nether
 -- doesn't raise what you pay. Never more than 70s for armor or 2g for weapons (/dtally buy limit).
@@ -48,7 +51,7 @@ local MAX_ROWS = 14
 local QUERY_TIMEOUT = 5                         -- seconds to wait for the auction house to answer
 local ITEM_TIMEOUT = 2                          -- the same for an item's auctions the first time: then it is asked once more
 local EMPTY_WAIT = 1                            -- an empty answer to the panel's own search is believed after this long
-local STEADY_SECS = 0.25                        -- the auction house counts as ready once it has been for this long
+local IGNORED_SECS = 0.3                        -- a click the game hasn't sent or queued by now was ignored: it does so at once
 local LONG_WAIT = 4                             -- a wait this long gets its reason on the button
 local TRY_KEEP = 100                            -- buy clicks kept in DisenchantTallyDB.buyTries
 local TRY_WATCH = 10                            -- seconds of auction house events noted with each click
@@ -115,6 +118,7 @@ local ERR = Enum.AuctionHouseError or {}
 
 local ahOpen = false
 local panel, buyBtn
+local S                -- the settings all brackets share (defined below)
 local found = {}       -- [itemID] = { checked, listed, cheapest, failed }
 local listings = {}    -- buyable auctions, cheapest first: { auctionID, price, qty, id, key, name, limit, margin }
 local jobs = {}        -- queries still to send
@@ -146,7 +150,7 @@ local queue = {
   ask = nil,           -- the panel's own search just sent (at askAt), until the game says sent or queued
   search = nil,        -- ... and that search while it is the one waiting: thrown out, it is asked again (1.0.5)
   calling = nil,       -- GetTime() inside PlaceBid: the game fires a click's events before the call returns
-  LATE = 0.2,          -- ... and if it ever fires them just after instead, they still count as that click's this long
+  LATE = 0.2,          -- a search's own events count as that search's this long (a click's: IGNORED_SECS)
 }
 local fresh            -- { key, at }: the item whose auctions the game got last, and when (for the report only)
 local recent = {}      -- [auctionID] = purchase sent in the last minute, so a late answer still counts
@@ -188,6 +192,12 @@ end
 -- the search needn't wait. Only once the sheet has the mouse (sheet.on, set by the game itself) does the list count
 -- as free; if that never comes, the panel waits as before. A click on the sheet takes it away for that search.
 local AH_LISTS = { "ItemBuyFrame", "BrowseResultsFrame" }
+-- The window's list of a reagent's auctions starts over at any reagent's answer, also with the mouse on it: so those searches wait too.
+function other.MouseOnMats()
+  local ah = _G["AuctionHouseFrame"]
+  local list = ah and ah.IsShown and ah:IsShown() and ah.CommoditiesBuyFrame and ah.CommoditiesBuyFrame.ItemList
+  return list and list.IsVisible and list:IsVisible() and list.IsMouseOver and list:IsMouseOver() or false
+end
 local function MouseOnAHList()
   local ah = _G["AuctionHouseFrame"]
   if not (ah and ah.IsShown and ah:IsShown()) then return false end
@@ -217,24 +227,27 @@ function other.NewSheet(list)
   f:SetScript("OnEnter", ns.Safe(function(self)
     self.on = true
     GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-    GameTooltip:SetText("Searching your buy list")
-    GameTooltip:AddLine("Click to use this list now. The search then waits while the mouse is on it.", 0.8, 0.8, 0.8, true)
+    GameTooltip:SetText("Click to use this list")
     GameTooltip:Show()
   end, "buy sheet"))
   f:SetScript("OnLeave", off)
   f:SetScript("OnHide", off)
-  f:SetScript("OnMouseDown", ns.Safe(function() other.aside = scan; other.Uncover() end, "buy sheet"))
+  f:SetScript("OnMouseDown", ns.Safe(function()
+    other.aside = scan
+    other.Uncover()
+    if S().pauseShop then other.Pause() end       -- you want the list: that is shopping too
+  end, "buy sheet"))
   return f
 end
 -- Clicked: no new search goes out under the mouse, and the sheets go once the one on its way has been answered.
 function other.Uncover()
-  if current then C_Timer.After(0.1, ns.Safe(other.Uncover, "buy sheet")) else other.CoverSoon() end
+  if current and not (other.paused and current.hold) then C_Timer.After(0.1, ns.Safe(other.Uncover, "buy sheet")) else other.CoverSoon() end
 end
 -- Lays the sheets over the auction lists while the panel searches, or takes them off. Not over the window's own
 -- buy question.
 function other.Cover()
   local ah = _G["AuctionHouseFrame"]
-  local on = sweeping and other.aside ~= scan and ah and ah.IsShown and ah:IsShown()
+  local on = sweeping and not other.paused and other.aside ~= scan and ah and ah.IsShown and ah:IsShown()
     and not (ah.BuyDialog and ah.BuyDialog.IsShown and ah.BuyDialog:IsShown())
   if on then
     for _, k in ipairs(AH_LISTS) do
@@ -268,7 +281,7 @@ local function Fill(set, list)                  -- a bracket's starting list
   for _, d in ipairs(list) do set.items[d[1]] = { name = d[2], weapon = d[3] or nil } end
 end
 -- The settings all brackets share (auto, the panel's place), and 41-45's own.
-local function S()
+S = function()
   local db = ns.DB()
   db.buy = db.buy or {}
   local s = db.buy
@@ -341,7 +354,9 @@ local function SafePrice(id)
   local rec = db.priceDays[id] or {}
   db.priceDays[id] = rec
   local today = Today()
-  if not rec[today] or now < rec[today] then rec[today] = now end
+  -- The day's low is the price addons' (one odd listing seen by a search would hold the limits down for days).
+  local low = ns.AddonPrice(id) or now
+  if not rec[today] or low < rec[today] then rec[today] = low end
   for d in pairs(rec) do if d < today - 30 then rec[d] = nil end end
   local fill, sum = TSMMarket(id) or now, 0
   for d = today - PRICE_DAYS + 1, today do sum = sum + (rec[d] or fill) end
@@ -507,12 +522,63 @@ function other.Sent()                             -- hooked to the game's search
   if not other.at or GetTime() - other.at >= other.WAIT then other.open = 0 end  -- SendOurs puts it all back
   other.at, other.open = GetTime(), other.open + 1
   wipe(other.ask.held)                            -- a list search: the game lets go of the auctions it held
+  if other.sending ~= GetTime() then other.theirsAt = GetTime() end
   local job = other.Browsing()
   if job then job.mixed, job.theirs = true, true end
 end
-for _, name in ipairs({ "SendBrowseQuery", "SearchForFavorites", "SearchForItemKeys" }) do
+-- "Pause search while I shop" (1.1.3, off at the start): a search in the auction house that you made yourself stops the panel's.
+-- Yours = it goes out within HAND seconds of your click or Enter in the auction house window, in any addon's tab there (one that has to
+-- wait its turn goes out a moment later), or of a row or reagent clicked on the panel. The panel's own searches, and what the window or
+-- another addon searches by itself, don't count.
+other.HAND = 1
+function other.OnList()                           -- the mouse is on the auction house window (its tabs too), and not on the panel over it
+  local ah = _G["AuctionHouseFrame"]
+  return ah and ah.IsShown and ah:IsShown() and ah.IsMouseOver and ah:IsMouseOver(0, -34, 0, 0)
+    and not (panel and panel:IsShown() and panel:IsMouseOver()) or false
+end
+function other.Enter()                            -- Enter, but not the one that opens or sends a chat line
+  local down = IsKeyDown and (IsKeyDown("ENTER") or IsKeyDown("NUMPADENTER")) or false
+  local box = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
+  local name = box and box.GetName and box:GetName()
+  if type(name) == "string" and name:find("^ChatFrame%d+EditBox$") then other.chat = GetTime() end
+  if not (other.chat and GetTime() - other.chat < 0.3) then return down end
+  if down then other.chat = GetTime() end         -- (still held down after the line went out)
+  return false
+end
+function other.Shopped()                          -- hooked to every way to search
+  if not (ahOpen and sweeping) or other.paused or other.sending == GetTime() or not S().pauseShop then return end
+  if other.Enter() or (other.hand and GetTime() - other.hand < other.HAND) then other.Pause() end
+end
+other.keys = CreateFrame("Frame")                 -- looks for Enter while a search that may be paused runs, and only then
+other.keys:Hide()
+other.keys:SetScript("OnUpdate", ns.Safe(function(self)
+  if not sweeping or other.paused or not S().pauseShop then self:Hide() return end
+  if other.Enter() then other.hand = GetTime() end
+end, "buy pause"))
+function other.Pause()
+  if not sweeping or other.paused then return end
+  other.paused = GetTime()
+  Count("pauses")
+  if current and current.mixed then current.tries = (current.tries or 0) - 1 end   -- your search uses up none of its tries
+  if note == other.NOTE then note = nil end
+  other.Uncover()
+  Update()
+end
+function other.Unpause()
+  if not other.paused then return end
+  if scan then scan.at = scan.at + GetTime() - other.paused end                    -- (how long the search took: without your shopping)
+  other.paused, other.hand, other.aside = nil, nil, nil
+  other.keys:SetShown(S().pauseShop == true)
+end
+function other.GoOn()                             -- the big button while paused
+  other.Unpause()
+  Pump()
+  Update()
+end
+for _, name in ipairs({ "SendBrowseQuery", "SearchForFavorites", "SearchForItemKeys", "SendSearchQuery" }) do
   if hooksecurefunc and C_AuctionHouse and C_AuctionHouse[name] then
-    hooksecurefunc(C_AuctionHouse, name, ns.Safe(other.Sent, "buy"))
+    if name ~= "SendSearchQuery" then hooksecurefunc(C_AuctionHouse, name, ns.Safe(other.Sent, "buy")) end
+    hooksecurefunc(C_AuctionHouse, name, ns.Safe(other.Shopped, "buy pause"))
   end
 end
 function other.Answered()                         -- a set of browse results came, or the game said a search failed
@@ -523,8 +589,9 @@ function other.Answered()                         -- a set of browse results cam
 end
 function other.SendOurs(job, query)
   local before, open = other.at, other.open
-  queue.ask, queue.askAt = job, GetTime()
+  queue.ask, queue.askAt, other.sending = job, GetTime(), GetTime()
   C_AuctionHouse.SendBrowseQuery(query)
+  other.sending = nil
   other.at, other.open = before, open
   -- Someone's answer may still be on its way. Not after WAIT: the game loses a message now and then, and a search that
   -- is never answered must not spoil the panel's next ones (answers came within 0.9 s in recorded sessions).
@@ -533,7 +600,7 @@ function other.SendOurs(job, query)
 end
 -- True while someone else's search waits for its answer: the panel's browse search goes after it.
 function other.First(job)
-  if job.kind == "item" then return false end
+  if job.kind == "item" or job.kind == "mat" then return false end
   -- a list item was just asked for twice: its second answer comes first, or "any green" would take it for its own
   if job.kind == "wide" and other.twiceAt and GetTime() - other.twiceAt < 2 * other.SETTLE then return true end
   if not other.at or GetTime() - other.at >= other.WAIT then return false end
@@ -550,7 +617,7 @@ function other.AskAgain(job)
   if current ~= job then return end
   if Stale(job) or job.scan ~= scan then Done(job) return end   -- another bracket, or "Look again" since: not needed
   if (job.tries or 0) < other.Patience(other.TRIES) then
-    if job.theirs and not note then note = other.NOTE end       -- why it takes longer; gone when the search is through
+    if job.theirs and not note and not other.paused then note = other.NOTE end       -- why it takes longer; gone when the search is through
     job.tries = (job.tries or 0) + 1
     job.mixed, job.settling, job.started, job.waitAt, job.hold = nil, nil, nil, nil, nil
     if job.kind == "wide" then job.pages = 0 end                -- what it found so far stays
@@ -611,7 +678,7 @@ ArmTimeout = function(job)
   local tok = job.tok
   -- 14 of the 17 item searches without an answer in recorded sessions were never sent by the game at all, and
   -- the 173 answers all came within a second. So the first try waits 2 s, then the item is asked for once more.
-  C_Timer.After(job.kind == "item" and not job.again and ITEM_TIMEOUT or QUERY_TIMEOUT, ns.Safe(function()
+  C_Timer.After((job.kind == "mat" or (job.kind == "item" and not job.again)) and ITEM_TIMEOUT or QUERY_TIMEOUT, ns.Safe(function()
     if current ~= job or job.tok ~= tok then return end
     Count("timeouts")
     if Stale(job) then Done(job) return end
@@ -621,7 +688,7 @@ ArmTimeout = function(job)
         job.again = true
         table.insert(jobs, 1, job)
         Count("retries")
-      else
+      elseif not job.refetch or job.look then     -- (one fetched again only in case: what was found stays)
         unanswered[KeyId(job.key)] = job          -- its row says so (not "none left")
         if job.look then                          -- a click on an old find asked: nobody can say if it's still there,
           local kept, left = {}, nil              -- so it doesn't hold the button; the next one is offered
@@ -640,7 +707,15 @@ ArmTimeout = function(job)
         end
       end
     end
-    if job.kind == "browse" then
+    if job.kind == "mat" then
+      if not job.again then
+        job.again = true
+        table.insert(jobs, 1, job)
+        Count("retries")
+      else
+        other.MatPrice(job.id, nil)
+      end
+    elseif job.kind == "browse" then
       local f = found[job.id] or {}
       found[job.id] = f
       f.failed = true
@@ -735,7 +810,9 @@ do
     if #flight > 0 or not Ready() or (MouseOnAHList() and not d:IsMouseOver()) then return end
     q.sentAt, q.tries = GetTime(), (q.tries or 0) + 1
     Count("askLoads")
+    other.sending = GetTime()
     C_AuctionHouse.SendSearchQuery(q.key, ITEM_SORTS, true)
+    other.sending = nil
   end
   function ask.Look()
     local q = ask.q
@@ -816,15 +893,69 @@ function other.Resume(job)
   MoreOrFinishWide(job)
 end
 
+-- A list search makes the game let go of the auctions it held, and it ignores a purchase of one it has let go of: no answer of any
+-- kind (17 of 18 such clicks in recorded sessions; of over 3,300 on held ones, none). So before the search ends, the items on
+-- offer that it let go of, or that were found long ago (the search was paused), are fetched once more.
+function other.Refetch()
+  if not sweeping or other.refetched == scan then return false end
+  other.refetched = scan
+  local seen = {}
+  for _, l in ipairs(listings) do
+    local k = KeyId(l.key)
+    if not seen[k] and not (other.ask.held[k] and GetTime() - (l.got or 0) < OLD_SECS) then
+      seen[k] = true
+      jobs[#jobs + 1] = { kind = "item", id = l.id, key = l.key, name = l.name, wide = l.wide, ilvl = l.ilvl, class = l.class,
+                          limit = l.limit, br = l.br, price = l.price / l.qty, refetch = true }
+      scanTotal = scanTotal + 1
+      Count("refetched")
+    end
+  end
+  return #jobs > 0
+end
+
+-- The level's reagents, looked up like anyone would in the window: the cheapest one there now is the price. They go first in the
+-- search, so the limits stand before the items are compared with them.
+other.matAt = {}                                 -- [reagent] = when a price of it was last seen
+function other.MatPrice(id, price)                -- nil: no answer, or none for sale: Auctionator's price, then TSM's
+  ns.SetLivePrice(id, price)
+  if price then other.matAt[id] = GetTime() end
+  memoAt = nil                                    -- the group values kept for this frame used the old price
+  Count(price and "matsLive" or "matsFailed")
+end
+function other.OnMat(id)                          -- a reagent's auctions came: the panel's own search, or the window shows them
+  local job = current and current.kind == "mat" and current.id == id and current or nil
+  if not (job or (panel and panel.mat and panel.mat[id])) then return end
+  local low
+  for i = 1, math.min(C_AuctionHouse.GetNumCommoditySearchResults(id) or 0, 50) do
+    local r = C_AuctionHouse.GetCommoditySearchResultInfo(id, i)
+    if r and r.unitPrice and r.unitPrice > 0 and (not low or r.unitPrice < low) then low = r.unitPrice end
+  end
+  if low then
+    other.MatPrice(id, low)
+  elseif job then                                 -- empty: the game often answers twice, so it is believed after a moment
+    local at = GetTime()
+    C_Timer.After(EMPTY_WAIT, ns.Safe(function()
+      if (other.matAt[id] or -1) >= at then return end
+      other.MatPrice(id, nil)
+      Update()
+    end, "buy reagent"))
+  end
+  if job then Done(job) end
+  Update()
+end
+
 -- Sends the next query of the search. Nothing goes out while a purchase waits for its answer, and once
 -- the list has been searched nothing goes out at all until "Look again": while you sell, the panel is quiet.
 Pump = function()
   if not ahOpen or #flight > 0 then return end
   if current then
-    if current.hold then other.Resume(current) end
+    if current.hold and not other.paused then other.Resume(current) end
     return
   end
   local job = jobs[1]
+  if not job and other.Refetch() then job = jobs[1] end
+  if job and other.paused then return end         -- you are shopping: one click on the button carries on
+  other.Unpause()                                 -- (nothing was left to search)
   if not job then
     if scanTotal > 0 or sweeping then             -- the search is through (an empty list too)
       scanTotal, sweeping = 0, nil
@@ -836,7 +967,7 @@ Pump = function()
     return
   end
   if sweeping and other.aside ~= scan then other.Cover() end
-  local onList = MouseOnAHList()
+  local onList = MouseOnAHList() or (job.kind == "mat" and other.MouseOnMats())
   if onList or not Ready() or other.Landing() or other.ask.Dialog() or other.First(job) then  -- (or when the server says it's ready)
     if onList and not retryPending then Count("mouseWaits") end
     other.Retry()
@@ -853,9 +984,10 @@ Pump = function()
   elseif job.kind == "wide" then
     other.SendOurs(job, { searchString = "", sorts = BROWSE_SORTS, minLevel = Def().reqMin, maxLevel = Def().reqMax,
       filters = { QUALITIES[1] }, itemClassFilters = { { classID = 4 }, { classID = 2 } } })
-  else
-    queue.ask, queue.askAt = job, GetTime()
+  else                                            -- an item's auctions, or a reagent's
+    queue.ask, queue.askAt, other.sending = job, GetTime(), GetTime()
     C_AuctionHouse.SendSearchQuery(job.key, ITEM_SORTS, true)
+    other.sending = nil
   end
   if Update then Update() end
 end
@@ -873,21 +1005,27 @@ local function StartScan()
     return
   end
   wipe(jobs); wipe(listings); wipe(found); wipe(skipped); wipe(unanswered)
+  other.paused, other.hand = nil, nil
   note = nil                                      -- a query still in flight finishes first, then these follow
   local set, def = Br()
   local ids = {}
   for id in pairs(set.items) do ids[#ids + 1] = id end
   table.sort(ids)
+  local mats = other.Materials()
+  for i = 1, math.min(#mats, other.MATS) do
+    jobs[i] = { kind = "mat", id = mats[i], key = C_AuctionHouse.MakeItemKey(mats[i]), name = ns.ItemName(mats[i]), br = def.lo }
+  end
   for _, id in ipairs(ids) do jobs[#jobs + 1] = { kind = "browse", id = id, name = NameOf(id), br = def.lo } end
   wideFound = nil
   if set.wide then jobs[#jobs + 1] = { kind = "wide", pages = 0, checked = 0, cands = {}, seen = {}, br = def.lo } end
   local db = ns.DB()
   db.buyScans = db.buyScans or {}
-  scan = { t = time(), at = GetTime(), br = def.lo, list = #jobs - (set.wide and 1 or 0), wide = set.wide or nil }
+  scan = { t = time(), at = GetTime(), br = def.lo, list = #ids, wide = set.wide or nil }
   scan.zone, scan.sub = Where()
   db.buyScans[#db.buyScans + 1] = scan
   while #db.buyScans > MAX_SCANS do table.remove(db.buyScans, 1) end
   scanTotal, sweeping, shown = #jobs, true, nil
+  other.keys:SetShown(S().pauseShop == true)
   if panel then panel.from = 0 end                -- the list from its top
   Pump()
   if Update then Update() end
@@ -995,7 +1133,7 @@ end
 MoreOrFinishWide = function(job)
   local api = C_AuctionHouse
   if job.pages < WIDE_PAGES and api.HasFullBrowseResults and api.RequestMoreBrowseResults and not api.HasFullBrowseResults() then
-    if #flight > 0 or other.Landing() or other.ask.Dialog() then      -- the purchase first: this message would throw it out
+    if #flight > 0 or other.paused or other.Landing() or other.ask.Dialog() then      -- the purchase first: this message would throw it out
       job.hold, job.tok = true, job.tok + 1       -- (its time limit is off)
       other.Retry()
       return
@@ -1064,7 +1202,8 @@ local function TakeItemResults(key, what, count)
   local onWay = {}                                -- purchases on their way stay marked so (0.24.1: a refreshed
   for _, b in ipairs(flight) do onWay[b.auctionID] = b end   -- search offered them again, and they could be bid twice)
   for _, r in ipairs(results) do
-    if r and r.buyoutAmount and r.buyoutAmount > 0 and not r.containsOwnerItem and not skipped[r.auctionID] then
+    if r and r.buyoutAmount and r.buyoutAmount > 0 and not r.containsOwnerItem and not skipped[r.auctionID]
+        and not other.ask.mine[r.auctionID] then  -- (bought this visit: a search right behind the purchase can still list it)
       local qty = math.max(r.quantity or 1, 1)
       if lim and r.buyoutAmount / qty <= lim then
         local name = what.name
@@ -1093,7 +1232,14 @@ end
 
 local function TakeOurs(job)
   if Stale(job) then Done(job) return end
-  TakeItemResults(job.key, job, true)
+  TakeItemResults(job.key, job, not job.refetch)
+  if job.look then                                -- your click asked for it
+    other.lookedFor, other.lookedAt = KeyId(job.key), GetTime()
+    local there
+    for _, l in ipairs(listings) do if l.auctionID == other.wanted then there = true end end
+    if other.wanted then note = not there and tostring(job.name) .. " is gone; the button has the next one." or nil end
+    other.wanted = nil
+  end
   Count("itemSearches")
   Done(job)
   if Update then Update() end
@@ -1159,6 +1305,7 @@ end
 local function Locked() return #flight > 0 end
 
 local function DropListing(auctionID)
+  if other.wanted == auctionID then other.wanted = nil end                -- its lookup has nothing left to say about it
   for i = #listings, 1, -1 do if listings[i].auctionID == auctionID then table.remove(listings, i) end end
 end
 
@@ -1237,6 +1384,7 @@ end
 
 local function Buy()
   if nextBr or Locked() or not ahOpen then return end
+  if other.paused then other.GoOn() return end
   local l = Offer()
   if not l then
     if scanTotal == 0 and not S().noSearch then StartScan() end        -- "nothing under your limits: click to look again"
@@ -1246,8 +1394,20 @@ local function Buy()
   if l ~= shown then Update() return end          -- never buy anything but what the button names
   local since = GetTime() - (l.got or 0)
   if since > OLD_SECS then                        -- Found too long ago, it may be gone; this click looks
+    other.wanted = l.auctionID
     note = string.format("%s was found %d min ago and may be gone: looking again. Click when it's ready.",
       l.name, math.max(1, math.floor(since / 60 + 0.5)))
+    LookAgainAt(l)
+    Update()
+    return
+  end
+  -- Let go of by a later search: the game would ignore the purchase, so this click fetches it again. If someone else's search
+  -- came right after that too, the next click sends the purchase all the same.
+  if not other.ask.held[KeyId(l.key)] and not (other.lookedFor == KeyId(l.key) and GetTime() - other.lookedAt < 10
+      and (other.theirsAt or 0) >= other.lookedAt) then
+    other.wanted = l.auctionID
+    note = "Loading " .. l.name .. " again, a later search replaced it. Click when it's ready."
+    Count("heldLooks")
     LookAgainAt(l)
     Update()
     return
@@ -1296,6 +1456,20 @@ local function Buy()
     Count("buyTimeouts")
     Kick()
   end))                                           -- (set first: an error in the call can't leave the click stuck)
+  -- The game fires "sent" or "queued" at once for a click it takes. Neither: it ignored the click and there will be no answer, so
+  -- the button is freed and the item looked up again now. Should an answer come after all, it is still written down, once.
+  C_Timer.After(IGNORED_SECS, ns.Safe(function()
+    if b.done or b.seen or b.sent or not InFlight(b) then return end
+    if queue.press == b then queue.press = nil end
+    Land(b)
+    b.try.r = "ignored"
+    Count("ignored", 1, b.scan)
+    note = "The game ignored the click for " .. b.name .. ": looking it up again. Click when it's ready."
+    if nextBr or not ahOpen then Kick() return end
+    other.wanted = b.auctionID
+    LookAgainAt(l)
+    Update()
+  end))
   queue.press, queue.calling = b, GetTime()
   C_AuctionHouse.PlaceBid(l.auctionID, l.price)   -- must run inside the click itself
   queue.calling = nil
@@ -1365,6 +1539,7 @@ Bought = function(b, how)
   end
   DropListing(b.auctionID)
   b.try.r = (late and "late, " or "") .. "bought (" .. how .. ")"
+  other.paidAt = nil                              -- answered
   if how ~= "gold" and Settle(b) then
     b.try.r = b.try.r .. ", by a gold drop first"
     Kick()
@@ -1437,9 +1612,11 @@ end
 -- That frees the button at once; it is written down when the answer comes (which names the auction), or
 -- after GOLD_WAIT if none does (0.24.2: before, the drop was written down at once against the first
 -- purchase of that price, and the answer could then write down another).
-local function Paid(b)
+other.ANSWER = 0.25                               -- gold gone, answer not here yet: the button gives it this long, so the next
+local function Paid(b)                            -- purchase doesn't go out in front of it
   Land(b)
-  b.paid = true
+  b.paid, other.paidAt = true, GetTime()
+  C_Timer.After(other.ANSWER + 0.02, ns.Safe(function() Update() end))
   if b.listing then b.listing.inflight, b.listing.paid = true, true end  -- not offered or counted again while its answer is still to come
   local g = { price = b.price, at = GetTime(), b = b }
   goldSeen[#goldSeen + 1] = g
@@ -1508,7 +1685,7 @@ end
 -- The click an event is about, when it is the one just made.
 function queue.Own()
   local b = queue.press
-  if b and (queue.calling == GetTime() or GetTime() - b.at < queue.LATE) then return b end
+  if b and (queue.calling == GetTime() or GetTime() - b.at < IGNORED_SECS) then return b end
 end
 function queue.OnQueued()
   local b = queue.Own()
@@ -1740,6 +1917,7 @@ function other.PaintMats()
   panel.mat = {}
   for i, row in ipairs(panel.mats) do
     local id = list[i]
+    row.id = id
     if id then
       panel.mat[id] = true
       SetRowIcon(row, id, false)
@@ -1841,20 +2019,12 @@ end
 -- After each purchase the game and other addons send a few searches of their own, so for two or three
 -- seconds the auction house flips between busy and ready. The button keeps its item and price through
 -- that and only greys out; it names the reason only if a wait lasts LONG_WAIT seconds.
-local readyAt, waitFrom
+local waitFrom
 local timers = {}
 local function UpdateLater(which, secs)          -- one pending redraw per reason, so none blocks another
   if timers[which] then return end
   timers[which] = true
   C_Timer.After(secs, ns.Safe(function() timers[which] = nil; UpdateButton() end))
-end
-local function SteadyReady()
-  if not Ready() then readyAt = nil return false end
-  readyAt = readyAt or GetTime()
-  local left = STEADY_SECS - (GetTime() - readyAt)
-  if left <= 0 then return true end
-  UpdateLater("steady", left + 0.02)
-  return false
 end
 
 -- The bracket buttons: the chosen one lit, in white with a gold bar under it (the one waited for, while
@@ -1886,6 +2056,9 @@ UpdateButton = function()
   elseif Locked() then
     buyBtn:SetText("Buying " .. flight[1].name .. "...")
     buyBtn:Disable()
+  elseif other.paused then
+    buyBtn:SetText(string.format("Paused, %d to go: click to carry on", #jobs + (current and 1 or 0)))
+    buyBtn:Enable()
   elseif sweeping then
     buyBtn:SetText(string.format("Searching the list... (%d of %d)", math.max(math.min(scanTotal - #jobs, scanTotal), 1), scanTotal))
     buyBtn:Disable()
@@ -1894,7 +2067,7 @@ UpdateButton = function()
       buyBtn:SetText("Not enough gold: " .. l.name .. " " .. Short(l.price))
       buyBtn:Disable()
     else
-      if current or not SteadyReady() then
+      if current or not Ready() or (other.paidAt and GetTime() - other.paidAt < other.ANSWER) then
         wait = "Waiting for the auction house..."
       end
       if wait then
@@ -1907,6 +2080,10 @@ UpdateButton = function()
         buyBtn:SetText("Buy " .. l.name .. "  " .. Short(l.price))
         buyBtn:Enable()
         shown = l
+        local b = lastTry                         -- kept with the last click: how long until the button was back
+        if b and not b.try.rdy and b.visit == visit.id and not InFlight(b) then
+          b.try.rdy = math.floor((GetTime() - b.at) * 100 + 0.5) / 100
+        end
       end
     end
   elseif S().noSearch then
@@ -1918,7 +2095,9 @@ UpdateButton = function()
   end
   if not wait then waitFrom = nil end
   local top
-  if sweeping and other.ask.q then
+  if other.paused then
+    top = "The search is paused while you shop. "
+  elseif sweeping and other.ask.q then
     top = "The search waits for your answer in the auction house window. "
   elseif sweeping then
     top = #listings > 0 and string.format("Searching your list: %d under the limits so far. ", #listings)
@@ -1954,6 +2133,7 @@ local function Switch(lo)
   if current then current.dead = true end
   other.Choose(lo)
   pick, held, wideFound, shown, waitShow = nil, nil, nil, nil, nil
+  other.paused = nil
   if panel then panel.from = 0 end
   LoadNames()
   if ahOpen then
@@ -2004,6 +2184,23 @@ local function ShowAfterMouse()
   pcall(ShowInAuctionHouse, key)
 end
 
+-- A reagent (key.mat) is sold by the piece, on the window's other page: the amount and the Buy button stand ready there.
+function other.ShowMat(ah, modes, contexts, id)
+  local page, key = ah.CommoditiesBuyFrame, C_AuctionHouse.MakeItemKey(id)
+  local info = C_AuctionHouse.GetItemKeyInfo(key)                      -- nil: not loaded yet
+  if info and not info.isCommodity then return ShowInAuctionHouse(key) end
+  if not (page and page.SetItemIDAndPrice and modes.CommoditiesBuy) then return false end
+  local already = ah.GetDisplayMode and ah:GetDisplayMode() == modes.CommoditiesBuy
+  page:SetItemIDAndPrice(id, ns.UnitPrice(id) or 0)
+  local star = page.BuyDisplay and page.BuyDisplay.ItemDisplay and page.BuyDisplay.ItemDisplay.FavoriteButton
+  if star and star.SetItemKey then star:SetItemKey(key) end
+  ah:SetDisplayMode(modes.CommoditiesBuy)        -- showing the page searches the reagent by itself
+  if already and ah.RefreshSearchResults and contexts and contexts.BuyCommodities then
+    ah:RefreshSearchResults(contexts.BuyCommodities, key)
+  end
+  return true
+end
+
 function ShowInAuctionHouse(key)
   local ah, modes, contexts = _G["AuctionHouseFrame"], _G["AuctionHouseFrameDisplayMode"], _G["AuctionHouseSearchContext"]
   if not (key and ah and ah:IsShown() and ah.ItemBuyFrame and ah.SetDisplayMode and modes and modes.ItemBuy) then
@@ -2016,6 +2213,8 @@ function ShowInAuctionHouse(key)
     if loop then C_Timer.After(0.2, ns.Safe(ShowAfterMouse)) end
     return true
   end
+  other.hand = GetTime()                         -- the search the page makes is yours
+  if key.mat then return other.ShowMat(ah, modes, contexts, key.itemID) end
   local already = ah.GetDisplayMode and ah:GetDisplayMode() == modes.ItemBuy
   ah.ItemBuyFrame:SetItemKey(key)
   ah:SetDisplayMode(modes.ItemBuy)               -- showing the page searches the item by itself
@@ -2074,6 +2273,23 @@ local function PickRow(what)
   Update()
 end
 
+-- A reagent under the button was clicked: the auction house window opens on it.
+function other.PickMat(id)
+  if not (id and ahOpen) then return end
+  ns.Tape("C", "mat", id)
+  local key = { itemID = id, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0, mat = true }
+  held, note = nil, nil
+  if #flight > 0 then                             -- as in PickRow: no search while a purchase is on its way
+    held = key
+    note = ns.ItemName(id) .. " opens once the purchase goes through."
+  else
+    local ok, opened = pcall(ShowInAuctionHouse, key)
+    if not (ok and opened) then note = "The auction house window couldn't show " .. ns.ItemName(id) .. ": open its Buy tab." end
+  end
+  Count("matClicks")
+  Update()
+end
+
 function ns.LevelBar(btn)                        -- the gold bar under a level button, shown while it is lit
   btn.bar = btn:CreateTexture(nil, "OVERLAY")
   btn.bar:SetColorTexture(1, 0.82, 0, 1)
@@ -2120,7 +2336,6 @@ local function CreatePanel()
     btn:SetScript("OnEnter", function(self)
       GameTooltip:SetOwner(self, "ANCHOR_TOP")
       GameTooltip:SetText("Item level " .. BY_LO[self.lo].label)
-      GameTooltip:AddLine("Switches to this bracket's own buy list and limits, and searches it.", 0.8, 0.8, 0.8, true)
       GameTooltip:Show()
     end)
     btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2134,9 +2349,7 @@ local function CreatePanel()
   none:SetScript("OnClick", ns.Safe(function() ChooseBracket(0) end, "buy no search"))
   none:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText("No search")
-    GameTooltip:AddLine("The panel stays open and searches nothing. Click a level to search it. The auction house opens on "
-      .. "the button you left it on.", 0.8, 0.8, 0.8, true)
+    GameTooltip:SetText("Search nothing")
     GameTooltip:Show()
   end)
   none:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2167,9 +2380,7 @@ local function CreatePanel()
     r:SetScript("OnEnter", function(self)
       if not self.what then return end
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      GameTooltip:SetText("Click: show it in the auction house window")
-      GameTooltip:AddLine("and put its cheapest listing under the limit on the buy button. Click again: back to the "
-        .. "cheapest of all.", 0.8, 0.8, 0.8, true)
+      GameTooltip:SetText(self.what == pick and "Back to the cheapest" or "Show in auction house")
       GameTooltip:Show()
     end)
     r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2225,8 +2436,7 @@ local function CreatePanel()
   end))
   buyBtn:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText("Left-click: buy it. Right-click: skip it.")
-    GameTooltip:AddLine("Both can have a key: Key Bindings, AddOns, Disenchant Tally.", 0.8, 0.8, 0.8, true)
+    GameTooltip:SetText(other.paused and "Carry on searching" or "Left: buy. Right: skip.")
     GameTooltip:Show()
   end)
   buyBtn:SetScript("OnLeave", function()
@@ -2235,9 +2445,20 @@ local function CreatePanel()
 
   panel.mats = {}                                 -- the materials and their prices, between the button and the footer
   for i = 1, other.MATS do
-    local r = CreateFrame("Frame", nil, panel)
+    local r = CreateFrame("Button", nil, panel)     -- click it to open that reagent in the auction house's window
     r:SetPoint("BOTTOMLEFT", 12, 61 + under - i * 14)
     r:SetSize(306, 14)
+    r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    r:SetScript("OnClick", ns.Safe(function(self) other.PickMat(self.id) end, "buy reagent"))
+    r:SetScript("OnEnter", function(self)
+      if not self.id then return end
+      local _, src = ns.UnitPrice(self.id)
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetText("Open in auction house")
+      if src then GameTooltip:AddLine("Price: " .. src, 0.8, 0.8, 0.8) end
+      GameTooltip:Show()
+    end)
+    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
     r.icon = r:CreateTexture(nil, "ARTWORK")
     r.icon:SetSize(12, 12)
     r.icon:SetPoint("LEFT", 0, 0)
@@ -2261,7 +2482,7 @@ local function CreatePanel()
   again:SetScript("OnClick", ns.Safe(function() ns.Tape("C", "again"); StartScan() end))
   again:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText("Search the auction house for your buy list again")
+    GameTooltip:SetText("Search again")
     GameTooltip:Show()
   end)
   again:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2318,7 +2539,10 @@ end
 -- Item info arrives thousands of times when other addons scan; it can only change the panel, which is up
 -- only at the auction house, so it is listened to only there.
 local function ItemInfoEvents(on)
-  pcall(on and ev.RegisterEvent or ev.UnregisterEvent, ev, "GET_ITEM_INFO_RECEIVED")
+  -- (the mouse: to know your own searches in the auction house window, see other.Shopped)
+  for _, e in ipairs({ "GET_ITEM_INFO_RECEIVED", "GLOBAL_MOUSE_DOWN", "GLOBAL_MOUSE_UP" }) do
+    pcall(on and ev.RegisterEvent or ev.UnregisterEvent, ev, e)
+  end
 end
 ev:SetScript("OnEvent", ns.Safe(function(_, event, a1, a2, a3)
   if not ns.DB() then return end
@@ -2352,6 +2576,7 @@ ev:SetScript("OnEvent", ns.Safe(function(_, event, a1, a2, a3)
     wipe(jobs); wipe(listings); wipe(unanswered)
     current, scanTotal, fresh, sweeping, shown, pick, lastMoney, held = nil, 0, nil, nil, nil, nil, nil, nil
     other.at, other.twiceAt = nil, nil
+    other.paused, other.hand, other.lookedFor, other.lookedAt, other.wanted, other.theirsAt = nil, nil, nil, nil, nil, nil
     other.ask.Reset()
     waitShow = nil
     other.Cover()                                 -- off: nothing is searched any more
@@ -2388,6 +2613,9 @@ ev:SetScript("OnEvent", ns.Safe(function(_, event, a1, a2, a3)
     end
   elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
     OnOtherResults()
+    if ns.Usable(a1) and type(a1) == "number" then other.OnMat(a1) end
+  elseif event == "GLOBAL_MOUSE_DOWN" or event == "GLOBAL_MOUSE_UP" then
+    if sweeping and S().pauseShop and other.OnList() then other.hand = GetTime() end
   elseif event == "AUCTION_HOUSE_BROWSE_FAILURE" then
     other.Answered()
     if other.Browsing() and current.mixed and not Stale(current) then
@@ -2471,7 +2699,7 @@ end
 
 local HELP = "Buy list: /dtally buy (the panel, at the auction house), /dtally buy list, /dtally buy add <item> [price],"
   .. " /dtally buy remove <item>, /dtally buy limit <price> (the most for armor), /dtally buy limit weapons <price>, /dtally buy wide,"
-  .. " /dtally buy auto, /dtally buy reset. Prices like 45s or 1g20s."
+  .. " /dtally buy auto, /dtally buy pause, /dtally buy reset. Prices like 45s or 1g20s."
 
 local function PrintList()
   local s, def = Br()
@@ -2554,6 +2782,10 @@ ns.commands.buy = function(rest)
   elseif cmd == "auto" then
     s.auto = not s.auto
     say("Buy panel opens and searches when you open the auction house: " .. (s.auto and "on" or "off (use /dtally buy)"))
+  elseif cmd == "pause" then
+    s.pauseShop = not s.pauseShop or nil
+    say("The buy panel's search pauses when you search or open something in the auction house yourself: " .. (s.pauseShop and "on" or "off"))
+    if other.paused and not s.pauseShop then other.GoOn() elseif sweeping then other.keys:SetShown(s.pauseShop == true) end
   elseif cmd == "reset" then
     set.items, set.limit, set.weaponLimit, s.boost = nil, nil, nil, nil
     Br()                                          -- (the price history stays: other brackets' limits use it too)

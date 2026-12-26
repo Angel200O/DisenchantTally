@@ -1,4 +1,4 @@
-Disenchant Tally 1.1.2, for WoW Forever (1.60.1)
+Disenchant Tally 1.1.3, for WoW Forever (1.60.1)
 by Tolskall
 
 Logs every disenchant (the item, what came out, whether an Arcane Salvager was down), shows what gear is worth to
@@ -18,7 +18,8 @@ START HERE
 THE DISENCHANT BAR
   Shows the next item worth disenchanting, its value and how many are queued. Left-click disenchants it, right-click
   blocks it (it stays in your bags). One click, one disenchant: the game requires a press for each cast. Hold Shift for
-  the item's full tooltip. Paused in combat. The arrow at the bar's top left opens this session's statistics under it, live.
+  the item's full tooltip. Paused in combat. The arrow in the bar's top left corner opens this session's statistics under it,
+  live. Drag the bar by its left side or its edges.
   Kept back: items that sell for more than their materials, epics (and blues, if you choose), anything above an item
   level you set, items you block, and items that can't be disenchanted. /dtally protect list says what and why.
 
@@ -34,7 +35,8 @@ ARCANE SALVAGER
 THE BUY PANEL
   Opens beside the auction house and searches your buy list once. The big button names the cheapest listing under its limit: left-click buys
   it, right-click skips it. Nothing is ever bought without your press, and one press buys one item.
-  The button works once the search is done, and waits for the answer to each purchase before the next one.
+  The button works once the search is done, and waits for the answer to each purchase before the next one. If the game
+  ignores a click, the panel notices at once and looks the item up again.
   If a listing was found over a minute ago, the first click looks it up again and the next one buys it.
   Level brackets: five buttons (26-30 to 46-50) pick what to buy, on the panel and on the board's Buy panel tab. Each has
   its own list, limits and "any green" box.
@@ -44,6 +46,10 @@ THE BUY PANEL
   more when you click it.
   Under the big button: each dust, essence and shard the chosen level's items can disenchant into, with its price now, and
   in grey the lower price the limits count it at, if there is one. One without a price says "no price yet".
+  Each search looks these prices up at the auction house first. If one gets no answer, or none is for sale, Auctionator's
+  price is used, then TSM's; the mouse on it says which. Click one to open it in the auction house's own window, ready to buy.
+  "Pause search while I shop" (Settings tab, off at the start): the search stops as soon as you search or open something in
+  the auction house yourself. One click on the big button carries on.
   YOUR OWN VALUES. These are only starting points; change them on the board:
     - Buy panel tab: the most to pay for armor (starts at 70s) and weapons (2g), for each bracket
     - Items tab: add or remove items, each with its own limit if you like
@@ -89,7 +95,7 @@ COMMANDS (the board has a button for nearly all of them)
   /dtally block, blocked, unblock [item|all], protect [list|price|blues|epics|ilvl <number>]
   /dtally placed, salvager, salvwarn, salvplace, buffs, barprofit, barmail
   /dtally buy, buy list, buy add <item> [price], buy remove <item>, buy limit [weapons] <price>, buy auto, buy wide,
-         buy reset
+         buy pause, buy reset
   /dtally mail, market, gold, selftest, new, errors, errors clear
 
 LICENSE AND CREDITS

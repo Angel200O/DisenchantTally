@@ -289,10 +289,10 @@ local function NoteLedger(counts)
 end
 
 ----------------------------------------------------------------------------------------------
--- Prices: Auctionator first, then TSM. Cached for a minute.
+-- Prices: what the buy panel just saw at the auction house, then Auctionator, then TSM. Cached for a minute.
 ----------------------------------------------------------------------------------------------
 local priceCache = {}
-local function UnitPrice(id)
+local function AddonPrice(id)                   -- what the price addons say
   local hit = priceCache[id]
   if hit and GetTime() - hit.at < 60 then return hit.p, hit.src end
   local p, src
@@ -310,6 +310,25 @@ local function UnitPrice(id)
   priceCache[id] = { p = p, src = src, at = GetTime() }
   return p, src
 end
+local LIVE_SECS = 1800                          -- a price the buy panel looked up itself counts this long
+local live = {}                                 -- [id] = { p, at }: this session only, never saved
+-- p nil: its search failed. Then the price addons' price counts, but never a higher one than was seen here a moment ago: a search
+-- without an answer can't lift a limit.
+function ns.SetLivePrice(id, p)
+  local old = live[id]
+  priceCache[id] = nil
+  if not p and old and GetTime() - old.at < LIVE_SECS then
+    local addon = AddonPrice(id)
+    if not addon or old.p < addon then return end
+  end
+  live[id] = p and { p = p, at = GetTime() } or nil
+end
+local function UnitPrice(id)
+  local seen = live[id]
+  if seen and GetTime() - seen.at < LIVE_SECS then return seen.p, "auction house" end
+  return AddonPrice(id)
+end
+ns.AddonPrice = AddonPrice
 
 -- Average value of one disenchant (after the AH cut), from average materials { [id] = amount }.
 local function ValueOf(avgMats)
@@ -1451,7 +1470,8 @@ local HELP = "Buttons: /dtally alone opens a board with a button for everything;
 local function StatusLines()
   local lines = {}
   local since = SecondsSinceSalvager()
-  local _, src = UnitPrice(11137)
+  local _, src = AddonPrice(11137)
+  if not src then _, src = UnitPrice(11137) end
   local thisSession = ns.SessionCount and ns.SessionCount() or session.n   -- the bar's own count: it lasts over a /reload
   lines[#lines + 1] = string.format("%d disenchants logged (%d this session). Prices from: %s.", #db.entries, thisSession,
     src or "none found (install Auctionator or TSM)")

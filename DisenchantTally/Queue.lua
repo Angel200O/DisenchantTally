@@ -334,7 +334,7 @@ end
 
 local function CreateBar()
   bar = CreateFrame("Frame", "DisenchantTallyBar", UIParent, "BackdropTemplate")
-  bar:SetSize(300, 66)                               -- three lines: item, worth and queue, the Salvager clock
+  bar:SetSize(312, 66)                               -- three lines: item, worth and queue, the Salvager clock
   bar:SetFrameStrata("MEDIUM")
   ns.StyleWindow(bar)
   bar:SetMovable(true)
@@ -367,9 +367,10 @@ local function CreateBar()
   local pos = S().pos
   if pos then bar:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else bar:SetPoint("CENTER", UIParent, "CENTER", 0, -180) end
 
-  -- The secure button covers the icon and text; the bar's edges and title strip stay draggable.
+  -- The secure button covers the icon and text; the bar's edges and title strip stay draggable. It starts right of
+  -- the statistics arrow, so a click on the arrow can never disenchant.
   nextBtn = CreateFrame("Button", "DisenchantTallyNext", bar, "SecureActionButtonTemplate")
-  nextBtn:SetPoint("TOPLEFT", 18, -6)
+  nextBtn:SetPoint("TOPLEFT", 30, -6)
   nextBtn:SetPoint("BOTTOMRIGHT", -46, 6)
   nextBtn:RegisterForClicks("AnyUp", "AnyDown")
   nextBtn:SetAttribute("useOnKeyDown", false) -- act once, on release, for mouse and key binding alike
@@ -377,7 +378,7 @@ local function CreateBar()
 
   local grip = bar:CreateTexture(nil, "ARTWORK")             -- drag here to move the bar
   grip:SetSize(8, 30)
-  grip:SetPoint("LEFT", 6, 0)
+  grip:SetPoint("BOTTOMLEFT", 6, 6)                         -- under the arrow
   grip:SetColorTexture(0.75, 0.6, 0.3, 0.45)
 
   bar.icon = nextBtn:CreateTexture(nil, "ARTWORK")
@@ -480,9 +481,10 @@ local function CreateBar()
   stats:SetScript("OnLeave", function() GameTooltip:Hide() end)
   if ns.BoardGear then ns.BoardGear(bar, "TOPRIGHT", -25, -4) end   -- the button board
   -- The arrow: this session's statistics under the bar, live while you disenchant. It stays as you left it.
+  -- In the bar's top-left corner, clear of the secure button (which starts at x = 30).
   local arrow = CreateFrame("Button", nil, bar)
-  arrow:SetSize(20, 20)
-  arrow:SetPoint("TOPRIGHT", -14, -22)
+  arrow:SetSize(24, 24)
+  arrow:SetPoint("TOPLEFT", 4, -4)
   local function Point()
     local way = S().stats and "Up" or "Down"
     arrow:SetNormalTexture("Interface\\Buttons\\UI-ScrollBar-Scroll" .. way .. "Button-Up")

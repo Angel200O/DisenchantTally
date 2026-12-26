@@ -227,6 +227,7 @@ function Page:Gold()
       m:SetWidth(280)
       m:SetPoint("TOPLEFT", board, "TOPRIGHT", 2, -100)
       m:SetClampedToScreen(true)
+      m:SetFrameLevel(board:GetFrameLevel() + 50)  -- over the board's own buttons: at the screen's edge it slides over them
       m:EnableMouse(true)
       ns.StyleWindow(m)
       local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -357,11 +358,7 @@ local function BuyPage(p)
     local b = MakeButton(p.f, d.label, 80, function() ns.ChooseBracket(d.lo) end)
     b:SetPoint("TOPLEFT", 4 + (i - 1) * 85, p.y)
     b.lo = d.lo
-    b.bar = b:CreateTexture(nil, "OVERLAY")
-    b.bar:SetColorTexture(1, 0.82, 0, 1)
-    b.bar:SetPoint("BOTTOMLEFT", 6, -1)
-    b.bar:SetPoint("BOTTOMRIGHT", -6, -1)
-    b.bar:SetHeight(2)
+    ns.LevelBar(b)
     board.levels[i] = b
   end
   p.y = p.y - 32
@@ -556,12 +553,7 @@ Refresh = function()
     local reset = board.buttons["Reset the buy list"]    -- a first click meant for the other level doesn't count
     if reset.armed then reset.armed = nil; reset:SetText(reset.label) end
   end
-  for _, b in ipairs(board.levels) do
-    local on = b.lo == def.lo
-    b:SetText((on and "|cffffffff" or "|cffb09040") .. b.label .. "|r")
-    b.bar:SetShown(on)
-    if on then b:LockHighlight() else b:UnlockHighlight() end
-  end
+  for _, b in ipairs(board.levels) do ns.LightLevel(b, ns.ChosenButton()) end             -- (none on "No search")
   for _, n in ipairs(board.named) do n.widget:SetText((n.text:gsub("%%s", def.label))) end
   local mode = Q().tip or "short"
   for m, b in pairs(board.tipModes) do if m == mode then b:Disable() else b:Enable() end end

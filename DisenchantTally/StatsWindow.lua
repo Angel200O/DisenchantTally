@@ -433,7 +433,7 @@ function ns.ShowBarStats(bar, show)
     drawer = CreateFrame("Frame", "DisenchantTallyBarStats", bar, "BackdropTemplate")
     drawer:Hide()
     drawer.bar = bar
-    drawer:SetSize(300, 60)
+    drawer:SetSize(bar:GetWidth(), 60)                -- as wide as the bar
     ns.StyleWindow(drawer)
     drawer.title = drawer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     drawer.title:SetPoint("TOPLEFT", 10, -9)
@@ -454,7 +454,7 @@ function ns.ShowBarStats(bar, show)
     end
     drawer.sum = drawer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     drawer.sum:SetPoint("BOTTOMLEFT", 10, 9)
-    drawer.sum:SetWidth(282)
+    drawer.sum:SetWidth(bar:GetWidth() - 18)
     drawer.sum:SetJustifyH("LEFT")
     drawer:SetScript("OnShow", ns.Safe(UpdateDrawer, "bar stats"))
   end
@@ -490,7 +490,8 @@ local function Create()
   win = CreateFrame("Frame", "DisenchantTallyStats", UIParent, "BackdropTemplate")
   ns.StyleWindow(win)
   win:SetSize(520, 484)
-  win:SetFrameStrata("DIALOG")
+  win:SetFrameStrata("HIGH")                       -- under the board (DIALOG): in one layer the two show through each other
+  win:SetFrameLevel(300)                          -- and over the buy panel (HIGH, 150)
   win:SetMovable(true)
   win:SetClampedToScreen(true)
   win:EnableMouse(true)

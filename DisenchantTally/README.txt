@@ -1,4 +1,4 @@
-Disenchant Tally 1.1.0, for WoW Forever (1.60.1)
+Disenchant Tally 1.1.1, for WoW Forever (1.60.1)
 by Tolskall
 
 Logs every disenchant (the item, what came out, whether an Arcane Salvager was down), shows what gear is worth to
@@ -18,7 +18,7 @@ START HERE
 THE DISENCHANT BAR
   Shows the next item worth disenchanting, its value and how many are queued. Left-click disenchants it, right-click
   blocks it (it stays in your bags). One click, one disenchant: the game requires a press for each cast. Hold Shift for
-  the item's full tooltip. Paused in combat. The arrow on the bar opens this session's statistics under it, live.
+  the item's full tooltip. Paused in combat. The arrow at the bar's top left opens this session's statistics under it, live.
   Kept back: items that sell for more than their materials, epics (and blues, if you choose), anything above an item
   level you set, items you block, and items that can't be disenchanted. /dtally protect list says what and why.
 
@@ -38,6 +38,10 @@ THE BUY PANEL
   If a listing was found over a minute ago, the first click looks it up again and the next one buys it.
   Level brackets: five buttons (26-30 to 46-50) pick what to buy, on the panel and on the board's Buy panel tab. Each has
   its own list, limits and "any green" box.
+  "No search", beside the levels: the panel stays open and searches nothing until you click a level. The auction house
+  opens on the button you left it on. Items of that level's list that you look up in the auction house window
+  yourself still show up on the panel when they are under your limits; an offer over a minute old is looked up once
+  more when you click it.
   Under the big button: each dust, essence and shard the chosen level's items can disenchant into, with its price now, and
   in grey the lower price the limits count it at, if there is one. One without a price says "no price yet".
   YOUR OWN VALUES. These are only starting points; change them on the board:

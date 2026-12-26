@@ -27,6 +27,8 @@
 -- Brackets: five buttons under the title pick the item levels to buy, 26-30 to 46-50. Each has its own
 -- list, limits and "any green"; only the chosen one is searched. 41-45 keeps its settings where they always were
 -- (DisenchantTallyDB.buy), the others are in DisenchantTallyDB.buy.brackets, so going back to 0.28.0 loses nothing.
+-- "No search" stands beside them: the panel stays open and searches nothing until a level is clicked. The button left on
+-- last is kept (DisenchantTallyDB.buy.noSearch), so the auction house opens on it.
 -- Every search carries its bracket: an answer for another bracket is dropped, never offered.
 --
 -- Written from Forever's own auction house API (C_AuctionHouse); the idea of a buy-one-per-click
@@ -102,6 +104,7 @@ local BY_LO = {}
 for _, d in ipairs(BRACKETS) do BY_LO[d.lo] = d; d.label = d.lo .. "-" .. d.hi end
 
 ns.BUY_BRACKETS = BRACKETS                      -- the board's level buttons
+function ns.LevelName(lo) return lo == 0 and "No search" or BY_LO[lo].label end
 
 local AHF = Enum.AuctionHouseFilter or {}
 local AHS = Enum.AuctionHouseSortOrder or {}
@@ -162,7 +165,7 @@ local pick             -- item ID, or "wide", whose cheapest listing the button 
 local lately = {}      -- [auctionID] = listing a newer search replaced, in case its purchase answer comes after
 local unanswered = {}  -- [item key as text] = the search (id, key, name, wide, price ...) that got no answer, twice:
                        -- its row says so. One entry a version of an item; gone once anything answers for it
-local nextBr           -- the bracket clicked while a purchase was on its way: chosen once it lands
+local nextBr           -- the bracket (0: "No search") clicked while a purchase was on its way: chosen once it lands
 local held             -- a clicked row's item key: the window shows it once the purchase on its way lands
 local Kick, Bought     -- defined further down
 local ShowInAuctionHouse
@@ -721,6 +724,16 @@ end
 
 local function StartScan()
   if not ahOpen then return end
+  if S().noSearch then
+    for i = #listings, 1, -1 do                   -- a new limit or list: offers it no longer allows go
+      local l = listings[i]
+      local lim = LimitOf(l)
+      if not l.inflight and (not lim or l.price / l.qty > lim or not (l.wide or Br().items[l.id])) then table.remove(listings, i) end
+    end
+    note = "No search is on. Click a level to search it."
+    if Update then Update() end
+    return
+  end
   wipe(jobs); wipe(listings); wipe(found); wipe(skipped); wipe(unanswered)
   note = nil                                      -- a query still in flight finishes first, then these follow
   local set, def = Br()
@@ -745,7 +758,7 @@ end
 -- The first search of a visit: as soon as the game has the list items' details (their limits need them), a second at most.
 function other.Begin(visitNo, tries)
   C_Timer.After(0.2, ns.Safe(function()
-    if not ahOpen or other.opened ~= visitNo then return end
+    if not ahOpen or other.opened ~= visitNo or S().noSearch then return end
     if tries < 4 then
       for id in pairs(Br().items) do
         if not GetItemInfo(id) then other.Begin(visitNo, tries + 1) return end
@@ -1087,7 +1100,7 @@ local function Buy()
   if nextBr or Locked() or not ahOpen then return end
   local l = Offer()
   if not l then
-    if scanTotal == 0 then StartScan() end        -- "nothing under your limits: click to look again"
+    if scanTotal == 0 and not S().noSearch then StartScan() end        -- "nothing under your limits: click to look again"
     return
   end
   if not Armed() then Update() return end         -- the button says what it's waiting for
@@ -1466,6 +1479,9 @@ local function RowText(id, p)
   if p then
     return string.format("%s  |cff40ff40%d under %s, from %s|r", Named("|cff40ff40"), p.n, Short(lim), Short(p.low)), 0, p.low
   end
+  if not f and S().noSearch then                  -- nothing is asked: its limit, for buying in the window yourself
+    return Named("|cff909090") .. (lim and lim > 0 and "  |cff909090limit " .. Short(lim) .. "|r" or ""), 2, 0
+  end
   if not f then return Named("|cff909090") .. "  |cff909090...|r", 2, 0 end
   if f.failed then return Named("|cff909090") .. "  |cff909090no answer|r", 3, 0 end
   if f.listed == 0 or not f.cheapest then return Named("|cff909090") .. "  |cff909090none listed|r", 3, 0 end
@@ -1633,7 +1649,7 @@ local function Redraw()
       text, order, rank = string.format("%s  |cff909090none under their value (%d looked at%s)|r", greens,
         wideFound.checked, wideFound.partial and ", not all" or ""), 3, 0
     else
-      text, order, rank = greens .. "  |cff909090...|r", 2, 0
+      text, order, rank = greens .. (S().noSearch and "" or "  |cff909090...|r"), 2, 0
     end
     rows[#rows + 1] = { text = text, order = order, rank = rank, name = "~", what = "wide" }
   end
@@ -1703,16 +1719,19 @@ end
 
 -- The bracket buttons: the chosen one lit, in white with a gold bar under it (the one waited for, while
 -- purchases land). Repainted only when that changes.
+function other.Chosen() return S().noSearch and 0 or Def().lo end          -- the button that is lit: a level, or 0
+function ns.LightLevel(btn, lo)                  -- also for the board's level buttons
+  local on = btn.lo == lo
+  btn:SetText((on and "|cffffffff" or "|cffb09040") .. ns.LevelName(btn.lo) .. "|r")
+  btn.bar:SetShown(on)
+  if on then btn:LockHighlight() else btn:UnlockHighlight() end
+end
 local function PaintBrackets()
-  local lo = nextBr or Def().lo
+  local lo = nextBr or other.Chosen()
   if panel.lit == lo then return end
   panel.lit = lo
-  for _, btn in ipairs(panel.brackets) do
-    local on = btn.lo == lo
-    btn:SetText((on and "|cffffffff" or "|cffb09040") .. BY_LO[btn.lo].label .. "|r")
-    btn.bar:SetShown(on)
-    if on then btn:LockHighlight() else btn:UnlockHighlight() end
-  end
+  for _, btn in ipairs(panel.brackets) do ns.LightLevel(btn, lo) end
+  ns.LightLevel(panel.noSearch, lo)
 end
 
 UpdateButton = function()
@@ -1722,7 +1741,7 @@ UpdateButton = function()
   local l = Offer()
   local wait
   if nextBr then
-    buyBtn:SetText(string.format("Switching to %s after this purchase", BY_LO[nextBr].label))
+    buyBtn:SetText(string.format("Switching to %s after this purchase", ns.LevelName(nextBr)))
     buyBtn:Disable()
   elseif Locked() then
     buyBtn:SetText("Buying " .. flight[1].name .. "...")
@@ -1750,6 +1769,9 @@ UpdateButton = function()
         shown = l
       end
     end
+  elseif S().noSearch then
+    buyBtn:SetText("No search: click a level to search")
+    buyBtn:Disable()
   else
     buyBtn:SetText("Nothing under your limits: look again")
     buyBtn:Enable()
@@ -1779,29 +1801,37 @@ end
 -- picked. A search already sent is waited for, then dropped (see Stale). With purchases on their way it waits for
 -- them, so no search can disturb them and nothing more is bought meanwhile.
 local waitShow                                   -- an item to show once the mouse leaves the auction lists
+function other.Choose(lo)                         -- "No search" keeps the level, for its list and limits
+  if lo == 0 then S().noSearch = true else S().bracket, S().noSearch = lo, nil end
+end
 local function Switch(lo)
   nextBr = nil
-  if lo == Def().lo then return end
+  if lo == other.Chosen() then return end
   for _, l in ipairs(listings) do lately[l.auctionID] = l end  -- bought in the window a moment ago: still counts
   wipe(jobs); wipe(listings); wipe(found); wipe(unanswered)
   if current then current.dead = true end
-  S().bracket = lo
+  other.Choose(lo)
   pick, held, wideFound, shown, waitShow = nil, nil, nil, nil, nil
   if panel then panel.from = 0 end
   LoadNames()
   if ahOpen then
     local kept = note                             -- "Bought X", if that is what let the switch go; not "click again"
     if kept and not (kept:find("^Bought ") or kept:find("^Paid ") or kept:find("^The game blocked")) then kept = nil end
-    StartScan()
+    if lo == 0 then                               -- "No search": what was still to come is off
+      scanTotal, sweeping = 0, nil
+      other.CoverSoon()
+    else
+      StartScan()
+    end
     note = kept
   end
   Redraw()
   if ns.RefreshBoard then ns.RefreshBoard() end
 end
 local function ChooseBracket(lo)
-  if not BY_LO[lo] then return end
+  if lo ~= 0 and not BY_LO[lo] then return end
   ns.Tape("C", "bracket", lo)
-  if #flight > 0 and lo ~= Def().lo then
+  if #flight > 0 and lo ~= other.Chosen() then
     nextBr = lo
     note = nil
     Update()
@@ -1873,6 +1903,9 @@ local function PickRow(what)
     pick, note = what, nil
   elseif u then                                   -- the window's search may get the answer the panel's didn't
     note = "The auction house didn't answer for " .. tostring(u.name) .. ": asking again in its window."
+  elseif S().noSearch and not found[what] then    -- nothing was asked, so nothing is known of it
+    note = what == "wide" and "No search is on. Click a level to search it."
+      or name .. " opens in the auction house window. If one is under its limit, the button gets it."
   elseif what ~= "wide" then
     local f = found[what]
     note = name .. " has nothing under its limit" .. (f and f.cheapest and (" (cheapest " .. Short(f.cheapest) .. ")") or "")
@@ -1899,6 +1932,13 @@ local function PickRow(what)
   Update()
 end
 
+function ns.LevelBar(btn)                        -- the gold bar under a level button, shown while it is lit
+  btn.bar = btn:CreateTexture(nil, "OVERLAY")
+  btn.bar:SetColorTexture(1, 0.82, 0, 1)
+  btn.bar:SetPoint("BOTTOMLEFT", 6, -1)
+  btn.bar:SetPoint("BOTTOMRIGHT", -6, -1)
+  btn.bar:SetHeight(2)
+end
 local TOP = 48                                   -- the room the bracket buttons and the profit line take
 other.MATS = 4                                   -- lines for materials under the buy button: no bracket gives more
 local function CreatePanel()
@@ -1930,14 +1970,10 @@ local function CreatePanel()
   panel.brackets = {}
   for i, d in ipairs(BRACKETS) do
     local btn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    btn:SetSize(58, 20)
-    btn:SetPoint("TOPLEFT", 12 + (i - 1) * 62, -28)
+    btn:SetSize(44, 20)
+    btn:SetPoint("TOPLEFT", 12 + (i - 1) * 47, -28)
     btn.lo = d.lo
-    btn.bar = btn:CreateTexture(nil, "OVERLAY")
-    btn.bar:SetColorTexture(1, 0.82, 0, 1)
-    btn.bar:SetPoint("BOTTOMLEFT", 6, -1)
-    btn.bar:SetPoint("BOTTOMRIGHT", -6, -1)
-    btn.bar:SetHeight(2)
+    ns.LevelBar(btn)
     btn:SetScript("OnClick", ns.Safe(function(self) ChooseBracket(self.lo) end, "buy bracket"))
     btn:SetScript("OnEnter", function(self)
       GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -1948,6 +1984,21 @@ local function CreatePanel()
     btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
     panel.brackets[i] = btn
   end
+  local none = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  none:SetSize(71, 20)
+  none:SetPoint("TOPLEFT", 247, -28)
+  none.lo = 0
+  ns.LevelBar(none)
+  none:SetScript("OnClick", ns.Safe(function() ChooseBracket(0) end, "buy no search"))
+  none:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("No search")
+    GameTooltip:AddLine("The panel stays open and searches nothing. Click a level to search it. The auction house opens on "
+      .. "the button you left it on.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  none:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  panel.noSearch = none
   panel.profit = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   panel.profit:SetPoint("TOPLEFT", 12, -52)
   panel.profit:SetWidth(306)
@@ -2164,7 +2215,8 @@ ev:SetScript("OnEvent", ns.Safe(function(_, event, a1, a2, a3)
     queue.Reset()
     wipe(flight)
     if nextBr then                                -- a switch still waiting is made for the next visit
-      S().bracket, nextBr, wideFound = nextBr, nil, nil
+      other.Choose(nextBr)
+      nextBr, wideFound = nil, nil
       wipe(found)
       if ns.RefreshBoard then ns.RefreshBoard() end
     end
@@ -2366,7 +2418,7 @@ end
 ns.ShowBuyPanel = ShowPanel
 ns.BuySettings, ns.ShortMoney = S, Short
 ns.BuyBracket = Br                               -- the chosen bracket's settings, and { lo, hi, label, essence, essName }
-ns.ChooseBracket, ns.BracketProfitText = ChooseBracket, ProfitText
+ns.ChooseBracket, ns.BracketProfitText, ns.ChosenButton = ChooseBracket, ProfitText, other.Chosen
 ns.BUY_DEFAULTS = { armor = ARMOR_CEILING, weapon = WEAPON_CEILING }
 ns.SafePrice, ns.TypicalLimit = SafePrice, TypicalLimit
 ns.BuyLimit = Limit

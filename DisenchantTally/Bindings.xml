@@ -1,0 +1,17 @@
+<Bindings>
+  <Binding name="CLICK DisenchantTallyNext:LeftButton" header="DISENCHANTTALLY" category="ADDONS">
+    -- handled by the bar's secure button
+  </Binding>
+  <Binding name="CLICK DisenchantTallyBuyButton:LeftButton" category="ADDONS">
+    -- handled by the buy panel's button
+  </Binding>
+  <Binding name="CLICK DisenchantTallyBuyButton:RightButton" category="ADDONS">
+    -- handled by the buy panel's button
+  </Binding>
+  <Binding name="DISENCHANTTALLY_BOARD" category="ADDONS">
+    DisenchantTally_ToggleBoard()
+  </Binding>
+  <Binding name="DISENCHANTTALLY_BAR" category="ADDONS">
+    DisenchantTally_ToggleBar()
+  </Binding>
+</Bindings>

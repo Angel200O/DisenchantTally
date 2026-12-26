@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: Disenchant Tally
+## Notes: Logs every disenchant, shows disenchant value on tooltips, gives you a one-button disenchant bar, and a buy-list panel at the auction house.
+## Author: Tolskall
+## Version: 1.1.0
+## Category: Professions
+## IconTexture: Interface\Icons\INV_Enchant_Disenchant
+## X-License: GPL-3.0
+## OptionalDeps: Auctionator, TradeSkillMaster, Disenchantry
+## SavedVariables: DisenchantTallyDB
+
+NoDE.lua
+DisenchantTally.lua
+Queue.lua
+StatsWindow.lua
+Buttons.lua
+Buy.lua
+Mail.lua
+Market.lua
+Gold.lua
+Board.lua
+SelfCheck.lua
